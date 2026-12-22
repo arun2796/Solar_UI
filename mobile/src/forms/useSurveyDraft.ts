@@ -3,6 +3,7 @@ import { AppState } from 'react-native'
 import { useFocusEffect } from 'expo-router'
 import { surveyDrafts } from '../db'
 import { currentUserId } from '../lib/auth'
+import { syncStore } from '../lib/store'
 import { calculateSections } from '../lib/surveyMapping'
 import { currentMathSettings } from '../lib/surveySettings'
 import type {
@@ -85,6 +86,15 @@ export function useSurveyDraft(localId?: string | string[]) {
       void reload()
     }
   }, [id, reload])
+
+  // After each sync the stored copy may have changed (sync state, uploaded photos, values merged from the office):
+  // reload it so the open form shows it. Edits not yet saved stay on top (reload keeps pendingSections).
+  const syncTick = syncStore.use(s => s.tick)
+  const firstTick = useRef(syncTick)
+  useEffect(() => {
+    if (syncTick === firstTick.current || !id || id === 'new') return
+    void reload()
+  }, [syncTick, id, reload])
 
   useFocusEffect(
     useCallback(() => {

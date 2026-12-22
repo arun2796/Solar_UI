@@ -253,4 +253,18 @@ test.describe('site survey UAT fixes', () => {
     const [y, m, d] = r.visitDate.slice(0, 10).split('-')
     expect(download.suggestedFilename()).toMatch(new RegExp(`_PMC-${y}-${d}${m}\\.pdf$`))
   })
+
+  test('survey photos load as images (sent with the sign-in token)', async ({ page, request }) => {
+    const s = await createSurvey(request, `E2E UAT photo ${Date.now()}`)
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64')
+    const up = await request.post(`${API}/surveys/${s.id}/photos`, {
+      headers: auth(),
+      multipart: { sectionNumber: '3', tag: 'roof', file: { name: 'roof.png', mimeType: 'image/png', buffer: png } },
+    })
+    expect(up.ok()).toBeTruthy()
+    await page.goto(`/surveys/${s.id}`)
+    const img = page.getByRole('img', { name: 'Survey photo' })
+    await expect(img).toBeVisible()
+    await expect.poll(() => img.evaluate(el => (el as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
+  })
 })

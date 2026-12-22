@@ -178,6 +178,8 @@ export const api = {
     pdfUrl: (id: string, download = false) => `${API_URL}/surveys/${id}/pdf${download ? '?download=true' : ''}`,
     /** v: the survey version, so a preview after an edit is never served from a cache. */
     pdfBlob: (id: string, v?: number) => http.get(`/surveys/${id}/pdf`, { responseType: 'blob', timeout: 90_000, params: q({ v }) }).then(r => r.data as Blob, unblobError),
+    /** One survey photo's image (sent with the sign-in token, so it cannot be a plain <img src>). */
+    photoBlob: (id: string, photoId: string) => http.get(`/surveys/${id}/photos/${photoId}/file`, { responseType: 'blob', timeout: 60_000 }).then(r => r.data as Blob, unblobError),
     shareLink: (id: string) => http.post<{ url: string; expiresAt: string }>(`/surveys/${id}/share-link`).then(r => r.data),
     email: (id: string, email?: string) => http.post<{ message: string }>(`/surveys/${id}/email`, { email }).then(r => r.data),
     settings: {

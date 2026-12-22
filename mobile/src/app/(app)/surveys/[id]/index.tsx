@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { accessToken } from '../../../../lib/auth'
+import { config } from '../../../../lib/config'
 import { Alert, Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { useLocalSearchParams, useNavigation, useRouter } from 'expo-router'
 import { SignaturePad } from '../../../../components/SignaturePad'
@@ -39,7 +41,9 @@ export default function SurveyFormScreen() {
   const [open, setOpen] = useState<Set<number>>(new Set())
   const [showEstimate, setShowEstimate] = useState(false)
   const [customWp, setCustomWp] = useState(false)
-  const [savedAt, setSavedAt] = useState<string | null>(null)
+  // "Saved hh:mm" only while the form's content equals what was saved (compared by value: a reload after the sync
+  // gives new objects with the same content); any later edit shows "Save draft" again
+  const [saved, setSaved] = useState<{ at: string; content: string } | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [drawing, setDrawing] = useState(false)
 
@@ -122,7 +126,7 @@ export default function SurveyFormScreen() {
   const saveDraft = async () => {
     await flush()
     scheduleSurveySync(200)
-    setSavedAt(new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }))
+    setSaved({ at: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }), content: JSON.stringify([sections, overrides]) })
   }
 
   const finish = async () => {
@@ -163,7 +167,7 @@ export default function SurveyFormScreen() {
   const photoBlock = (tag: string, title: string) => (
     <View style={{ marginTop: space.sm }}>
       <Text style={{ fontWeight: '700', marginBottom: space.xs }}>{title} <Text style={styles.optional}>(optional)</Text></Text>
-      <PhotoSectionView sectionTag={tag} photos={photos} locked={locked} onCapture={src => handlePhotoAction(tag, src)} onRemove={removePhoto} onRetry={retryPhoto} />
+      <PhotoSectionView sectionTag={tag} photos={photos} surveyServerId={draft.serverId} locked={locked} onCapture={src => handlePhotoAction(tag, src)} onRemove={removePhoto} onRetry={retryPhoto} />
     </View>
   )
 
@@ -181,7 +185,7 @@ export default function SurveyFormScreen() {
           : <Button title="Survey finished · view report" onPress={() => router.push(`/(app)/surveys/${draft.localId}/success`)} />
       ) : (
         <View style={{ flexDirection: 'row', gap: space.sm }}>
-          <Button title={savedAt ? `Saved ${savedAt}` : 'Save draft'} variant="secondary" onPress={saveDraft} style={{ flex: 1 }} />
+          <Button title={saved && saved.content === JSON.stringify([sections, overrides]) ? `Saved ${saved.at}` : 'Save draft'} variant="secondary" onPress={saveDraft} style={{ flex: 1 }} />
           <Button title={submitting ? 'Finishing…' : 'Finish survey ✓'} loading={submitting} onPress={finish} style={{ flex: 1.3 }} />
         </View>
       )}
@@ -432,7 +436,7 @@ export default function SurveyFormScreen() {
         </Field>
         {suggestedPanels != null && enteredPanels !== suggestedPanels && (
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm, marginBottom: space.sm }}>
-            <Text style={[styles.hint, { flex: 1 }]}>Suggested {suggestedPanels.toLocaleString('en-IN')} panels = ⌈{fmt(recommendedKw ?? 0)} kW × 1000 ÷ {fmt(s9.panelWp ?? 0)} Wp⌉</Text>
+            <Text style={[styles.hint, { flex: 1 }]}>Suggested {suggestedPanels.toLocaleString('en-IN')} panels = {fmt(recommendedKw ?? 0)} kW × 1000 ÷ {fmt(s9.panelWp ?? 0)} Wp, rounded up</Text>
             {!locked && <Button title="Use" variant="secondary" onPress={() => setOverrides({ numberOfPanels: suggestedPanels })} />}
           </View>
         )}
@@ -543,8 +547,8 @@ function ChipChoice<T extends string>({ value, options, onChange, disabled, labe
   )
 }
 
-function PhotoSectionView({ sectionTag, photos, locked, onCapture, onRemove, onRetry }: {
-  sectionTag: string; photos: SurveyPhotoLocal[]; locked: boolean; onCapture: (source: 'camera' | 'library') => void
+function PhotoSectionView({ sectionTag, photos, surveyServerId, locked, onCapture, onRemove, onRetry }: {
+  sectionTag: string; photos: SurveyPhotoLocal[]; surveyServerId: string | null; locked: boolean; onCapture: (source: 'camera' | 'library') => void
   onRemove: (id: string) => void; onRetry: (p: SurveyPhotoLocal) => void
 }) {
   const known = ['eb_bill', 'roof', 'shadow', 'panel_mdb', 'eb_meter', 'id_proof']
@@ -558,7 +562,9 @@ function PhotoSectionView({ sectionTag, photos, locked, onCapture, onRemove, onR
               <View key={p.id} style={styles.photoTile}>
                 {p.localUri
                   ? <Image source={{ uri: p.localUri }} style={{ width: '100%', height: '100%' }} />
-                  : <View style={styles.photoPlaceholder}><Text style={{ fontSize: 12, color: colors.muted, textAlign: 'center' }}>Saved on server</Text></View>}
+                  : surveyServerId && p.serverId
+                    ? <ServerPhoto surveyId={surveyServerId} photoId={p.serverId} />
+                    : <View style={styles.photoPlaceholder}><Text style={{ fontSize: 12, color: colors.muted, textAlign: 'center' }}>Saved on server</Text></View>}
                 {p.pending === 1 && (
                   <View style={[styles.photoStatus, { backgroundColor: p.error ? colors.danger : 'rgba(15,23,42,0.7)' }]}>
                     <Text style={{ color: '#fff', fontSize: 10, fontWeight: '700' }} numberOfLines={2}>{p.error ? 'Upload failed' : 'Waiting to upload'}</Text>
@@ -590,6 +596,24 @@ function PhotoSectionView({ sectionTag, photos, locked, onCapture, onRemove, onR
         </View>
       )}
     </View>
+  )
+}
+
+/** A photo uploaded from another device (e.g. before a reassignment): loaded from the server with the sign-in token. */
+function ServerPhoto({ surveyId, photoId }: { surveyId: string; photoId: string }) {
+  const [token, setToken] = useState<string | null>(null)
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    let live = true
+    void accessToken().then(t => { if (live) setToken(t) }).catch(() => { if (live) setFailed(true) })
+    return () => { live = false }
+  }, [])
+  if (failed || !token) {
+    return <View style={styles.photoPlaceholder}><Text style={{ fontSize: 12, color: colors.muted, textAlign: 'center' }}>{failed ? 'Saved on server' : 'Loading…'}</Text></View>
+  }
+  return (
+    <Image source={{ uri: `${config.apiUrl}/surveys/${surveyId}/photos/${photoId}/file`, headers: { Authorization: `Bearer ${token}` } }}
+      style={{ width: '100%', height: '100%' }} onError={() => setFailed(true)} />
   )
 }
 

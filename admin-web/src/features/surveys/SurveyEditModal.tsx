@@ -360,7 +360,7 @@ export function SurveyEditModal({ open, onClose, survey, onUpdated }: SurveyEdit
           <div className="space-y-3">
             <div className="grid gap-3 sm:grid-cols-3">
               <Field label="Installation / Roof Type">
-                {choice('section3.installationType', [['RCC', 'RCC Concrete Roof'], ['sheet', 'Metal / Industrial Sheet'], ['ground', 'Ground Mounted'], ['car park', 'Solar Car Park / Canopy']])}
+                {choice('section3.installationType', [['RCC', 'RCC Concrete Roof'], ['Sheet', 'Metal / Industrial Sheet'], ['Ground', 'Ground Mounted'], ['Car Park', 'Solar Car Park / Canopy']])}
               </Field>
               <Field label="Roof Condition">
                 {choice('section3.roofCondition', [['Good', 'Good / Sound'], ['Moderate', 'Moderate'], ['Needs Repair', 'Needs Repair / Crack Repairs']])}

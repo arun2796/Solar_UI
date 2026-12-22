@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
@@ -740,15 +740,7 @@ export default function SurveyDetailPage() {
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
             {s.photos.map(p => (
               <div key={p.id} className="group relative overflow-hidden rounded-lg border border-slate-200 bg-slate-50">
-                <img
-                  src={p.filePath.startsWith('http') ? p.filePath : `${api.surveys.pdfUrl(s.id).replace('/pdf', '')}/photos`}
-                  alt={p.caption || 'Survey Photo'}
-                  className="h-36 w-full object-cover transition-transform group-hover:scale-105"
-                  onError={e => {
-                    // Fallback to placeholder if backend photo URL format differs
-                    e.currentTarget.style.display = 'none'
-                  }}
-                />
+                <SurveyPhotoImage surveyId={s.id} photoId={p.id} alt={p.caption || 'Survey photo'} />
                 <div className="p-2">
                   <div className="text-xs font-semibold uppercase text-sky-800">{p.tag || `Section ${p.sectionNumber}`}</div>
                   {p.caption && <div className="truncate text-xs text-slate-500" title={p.caption}>{p.caption}</div>}
@@ -1049,5 +1041,24 @@ export default function SurveyDetailPage() {
         </Modal>
       )}
     </div>
+  )
+}
+
+/** A survey photo loaded with the sign-in token (GET /surveys/{id}/photos/{photoId}/file), shown from a blob URL. */
+function SurveyPhotoImage({ surveyId, photoId, alt }: { surveyId: string; photoId: string; alt: string }) {
+  const q = useQuery({
+    queryKey: ['survey-photo', surveyId, photoId],
+    queryFn: () => api.surveys.photoBlob(surveyId, photoId),
+    staleTime: Infinity,
+    retry: 1,
+  })
+  const url = useMemo(() => (q.data ? URL.createObjectURL(q.data) : null), [q.data])
+  useEffect(() => () => { if (url) URL.revokeObjectURL(url) }, [url])
+  if (q.isError) return <div className="flex h-36 w-full items-center justify-center text-xs text-slate-400">Photo could not be loaded</div>
+  if (!url) return <div className="h-36 w-full animate-pulse bg-slate-100" />
+  return (
+    <a href={url} target="_blank" rel="noreferrer">
+      <img src={url} alt={alt} className="h-36 w-full object-cover transition-transform group-hover:scale-105" />
+    </a>
   )
 }
