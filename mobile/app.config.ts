@@ -1,4 +1,6 @@
 import type { ConfigContext, ExpoConfig } from 'expo/config'
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { productionApiUrlProblem } = require('./config/productionGuard.js') as { productionApiUrlProblem: (url: string) => string | null }
 
 // Extends app.json.
 // APP_VARIANT=production (set by scripts/build-apk.ps1 -Profile production and the EAS production profiles) enforces:
@@ -9,8 +11,8 @@ export default ({ config }: ConfigContext): ExpoConfig => {
   const apiUrl = process.env.EXPO_PUBLIC_API_URL ?? ''
   const production = process.env.APP_VARIANT === 'production'
   if (production) {
-    if (!/^https:\/\//.test(apiUrl) || /example\.com|your-api/.test(apiUrl))
-      throw new Error(`Production build: EXPO_PUBLIC_API_URL must be the deployed HTTPS API (got "${apiUrl}")`)
+    const problem = productionApiUrlProblem(apiUrl)     // case-insensitive: placeholders and development addresses
+    if (problem) throw new Error(`Production build: ${problem}`)
     if (process.env.EXPO_PUBLIC_DEV_LOGIN === 'true') throw new Error('Production build: EXPO_PUBLIC_DEV_LOGIN must be false')
   }
   const httpApi = apiUrl.startsWith('http://')
