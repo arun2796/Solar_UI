@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react'
-import { ActivityIndicator, Alert, Pressable, Text, View } from 'react-native'
+import { Alert, Pressable, Text, View } from 'react-native'
 import { useRouter } from 'expo-router'
 import { clientsCache, surveyDrafts } from '../../../db'
 import { authStore, currentEngineerName } from '../../../lib/auth'
 import { getCurrentGps } from '../../../lib/photoService'
 import { defaultSurveySections, localDate, type SiteType } from '../../../lib/surveyTypes'
 import { generateUuid, type Client } from '../../../lib/types'
-import { Button, Card, Field, Input, Screen, Title, Toggle } from '../../../components/ui'
+import { Button, Card, Field, Input, Screen, Title } from '../../../components/ui'
 import { colors, font, space } from '../../../theme'
 
 export default function NewSurveyScreen({ onCreated }: { onCreated?: (localId: string) => void } = {}) {
@@ -17,6 +17,10 @@ export default function NewSurveyScreen({ onCreated }: { onCreated?: (localId: s
   const [mode, setMode] = useState<'existing' | 'new'>('existing')
   const [clients, setClients] = useState<Client[]>([])
   const [selectedClient, setSelectedClient] = useState<Client | null>(null)
+  const [clientSearch, setClientSearch] = useState('')
+  const needle = clientSearch.trim().toLowerCase()
+  const filtered = needle ? clients.filter(c => `${c.name} ${c.siteLocation ?? ''} ${c.address ?? ''}`.toLowerCase().includes(needle)) : clients
+  const matches = filtered.slice(0, 5)
 
   const [customerName, setCustomerName] = useState('')
   const [siteAddress, setSiteAddress] = useState('')
@@ -26,12 +30,6 @@ export default function NewSurveyScreen({ onCreated }: { onCreated?: (localId: s
   const [fetchingGps, setFetchingGps] = useState(false)
   const [saving, setSaving] = useState(false)
 
-  useEffect(() => {
-    // this account's clients; none is picked until the engineer taps one (no invented customer)
-    void clientsCache.all(user.userId ?? null).then(setClients)
-    // Auto-capture GPS on start
-    void handleCaptureGps()
-  }, [])
 
   const handleCaptureGps = async () => {
     setFetchingGps(true)
@@ -41,6 +39,13 @@ export default function NewSurveyScreen({ onCreated }: { onCreated?: (localId: s
     }
     setFetchingGps(false)
   }
+
+  useEffect(() => {
+    // this account's clients; none is picked until the engineer taps one (no invented customer)
+    void clientsCache.all(user.userId ?? null).then(setClients)
+    // Auto-capture GPS on start
+    void handleCaptureGps()
+  }, [])   // eslint-disable-line react-hooks/exhaustive-deps -- once, on open
 
   const handleClientSelect = (c: Client) => {
     setSelectedClient(c)
@@ -191,12 +196,15 @@ export default function NewSurveyScreen({ onCreated }: { onCreated?: (localId: s
           {clients.length === 0 ? (
             <Text style={{ color: colors.muted }}>No clients cached yet. Enter details manually below.</Text>
           ) : (
-            <View style={{ maxHeight: 180, gap: space.xs }}>
-              {clients.slice(0, 10).map(c => {
+            <View style={{ gap: space.xs }}>
+              <Input value={clientSearch} onChangeText={setClientSearch} placeholder="Search client name or location" />
+              {matches.length === 0 && <Text style={{ color: colors.muted }}>No client matches “{clientSearch}”.</Text>}
+              {matches.map(c => {
                 const isSelected = selectedClient?.id === c.id
                 return (
                   <Pressable
                     key={c.id}
+                    accessibilityRole="button"
                     onPress={() => handleClientSelect(c)}
                     style={{
                       padding: space.sm,
@@ -207,14 +215,15 @@ export default function NewSurveyScreen({ onCreated }: { onCreated?: (localId: s
                     }}
                   >
                     <Text style={{ fontWeight: '700', color: isSelected ? colors.primary : colors.text }}>
-                      {c.name}
+                      {isSelected ? '✓ ' : ''}{c.name}
                     </Text>
-                    {c.siteLocation && (
-                      <Text style={{ fontSize: font.small, color: colors.muted }}>{c.siteLocation}</Text>
-                    )}
+                    {c.siteLocation ? <Text style={{ fontSize: font.small, color: colors.muted }}>{c.siteLocation}</Text> : null}
                   </Pressable>
                 )
               })}
+              {filtered.length > matches.length && (
+                <Text style={{ color: colors.muted, fontSize: font.small }}>Showing {matches.length} of {filtered.length}: type to narrow the list.</Text>
+              )}
             </View>
           )}
         </Card>
