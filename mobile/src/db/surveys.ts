@@ -41,9 +41,11 @@ const SURVEY_COLS: Col[] = [
   ['createdAt', 'text'],
   ['pendingPhotoDeletes', 'text', true],
   ['forceOverwrite', 'integer'],
+  ['serverBase', 'text'],          // { data, overrides } JSON as the server last confirmed it (merge base on 409)
+  ['startPending', 'integer'],     // 1 = assigned task opened offline: replay POST /start first
 ]
 /** Optional SurveyDraft properties: a null column means the property is absent. */
-const SURVEY_OPTIONAL = new Set(['pendingPhotoDeletes', 'forceOverwrite'])
+const SURVEY_OPTIONAL = new Set(['pendingPhotoDeletes', 'forceOverwrite', 'serverBase', 'startPending'])
 
 type Row = Record<string, any>
 
@@ -158,7 +160,7 @@ function toSurvey(r: Row): SurveyDraft {
     if (v === null && SURVEY_OPTIONAL.has(name)) continue
     if (!json) out[name] = v
     else if (name === 'sections') out[name] = parseJson(v, () => defaultSurveySections())
-    else if (name === 'overrides') out[name] = parseJson(v, () => ({ capacityKw: null, numberOfPanels: null, overrideReason: null }))
+    else if (name === 'overrides') out[name] = parseJson(v, () => ({ capacityKw: null, numberOfPanels: null, monthlySavingsRs: null, overrideReason: null }))
     else if (name === 'calculations') out[name] = parseJson(v, () => null)
     else out[name] = parseJson(v, () => [])
   }
@@ -207,13 +209,75 @@ export const surveyDrafts = {
     return getSurveyRow(await reader(), localId)
   },
 
-  async findByServerId(serverId: string, owner?: string | null): Promise<SurveyDraft | null> {
-    if (!serverId) return null
-    const db = await reader()
-    const r = owner
-      ? await db.getFirstAsync<Row>('select * from survey_drafts where serverId = ? and ownerUserId = ? order by rowid limit 1', serverId, owner)
-      : await db.getFirstAsync<Row>('select * from survey_drafts where serverId = ? order by rowid limit 1', serverId)
+  /** This account's copy of a server survey. Owner-scoped: another account's work on the same phone is never returned. */
+  async findByServerId(serverId: string, owner: string | null | undefined): Promise<SurveyDraft | null> {
+    if (!serverId || !owner) return null
+    const r = await (await reader()).getFirstAsync<Row>('select * from survey_drafts where serverId = ? and ownerUserId = ? order by rowid limit 1', serverId, owner)
     return r ? toSurvey(r) : null
+  },
+
+  /**
+   * A survey loaded from the server onto this phone (a reassigned draft, or a draft started on another phone): every
+   * answer, override, version and synced photo reference, owner-scoped, clean (nothing to upload yet).
+   */
+  async createFromServer(d: {
+    localId: string
+    ownerUserId: string
+    serverId: string
+    surveyNumber: string | null
+    version: number
+    sections: SurveySections
+    overrides: SurveyOverrides
+    calculations: SurveyCalculations | null
+    photos: SurveyPhotoLocal[]
+    serverBase: string
+    engineerSigned: boolean
+    customerSigned: boolean
+  }): Promise<SurveyDraft> {
+    const t = now()
+    const item: SurveyDraft = {
+      localId: d.localId, ownerUserId: d.ownerUserId, serverId: d.serverId, surveyNumber: d.surveyNumber,
+      customerName: d.sections.section0.customerName || 'Untitled Survey', siteAddress: d.sections.section0.siteAddress || '',
+      sections: d.sections, overrides: d.overrides, calculations: d.calculations, version: d.version > 0 ? d.version : 1,
+      dirty: 0, editSeq: 0, syncState: 'synced',
+      // a signature already on the server: no local file, nothing to upload
+      engineerSigUri: null, engineerSigPending: 0, customerSigUri: null, customerSigPending: 0,
+      photos: d.photos, submitRequested: 0, lastError: null, attempts: 0, nextAttemptAt: null,
+      localUpdatedAt: t, createdAt: t, serverBase: d.serverBase,
+    }
+    await write(db => insertRow(db, 'insert or ignore', 'survey_drafts', SURVEY_COLS, item))
+    return (await getSurveyRow(await reader(), d.localId)) ?? item
+  },
+
+  /**
+   * Newer server values merged into this phone's copy. When nothing was typed since `editSeq`, the copy becomes the
+   * merged one and is clean; otherwise the newer typing wins and stays dirty (it goes up, merged again, on the next sync).
+   */
+  async applyServerMerge(localId: string, editSeq: number, sections: SurveySections, overrides: SurveyOverrides, version: number, serverBase: string): Promise<boolean> {
+    return write(async db => {
+      const cur = await getSurveyRow(db, localId)
+      if (!cur) return false
+      if (cur.editSeq !== editSeq) {
+        await db.runAsync('update survey_drafts set version = ?, serverBase = ? where localId = ?', version, serverBase, localId)
+        return false
+      }
+      await db.runAsync(`update survey_drafts set sections = ?, overrides = ?, customerName = ?, siteAddress = ?, version = ?, serverBase = ?,
+        dirty = 0, lastError = null, forceOverwrite = 0,
+        syncState = case when coalesce(submitRequested, 0) = 1 then syncState else 'synced' end where localId = ?`,
+        JSON.stringify(sections), JSON.stringify(overrides), sections.section0.customerName || 'Untitled Survey', sections.section0.siteAddress || '',
+        version, serverBase, localId)
+      return true
+    })
+  },
+
+  /** A photo upload failed for a reason other than the connection: it stays pending (retry) or can be removed. */
+  async markPhotoError(localId: string, photoId: string, error: string | null) {
+    await write(async db => {
+      const s = await getSurveyRow(db, localId)
+      if (!s) return
+      const photos = (s.photos || []).map(p => (p.id === photoId ? { ...p, error } : p))
+      await db.runAsync('update survey_drafts set photos = ? where localId = ?', JSON.stringify(photos), localId)
+    })
   },
 
   async create(d: {
@@ -274,7 +338,7 @@ export const surveyDrafts = {
     if (calculations !== undefined) { sets.push('calculations = ?'); vals.push(calculations === null ? null : JSON.stringify(calculations)) }
     await write(db => db.runAsync(`update survey_drafts set ${sets.join(', ')}, dirty = 1, editSeq = coalesce(editSeq, 0) + 1, localUpdatedAt = ?,
       syncState = case when syncState in ('synced','failed') then 'local' else syncState end
-      where localId = ? and coalesce(syncState, '') not in ('submitting','submitted')`, ...vals, now(), localId))
+      where localId = ? and coalesce(syncState, '') not in ('submitting','submitted','reassigned')`, ...vals, now(), localId))
   },
 
   async setSignature(localId: string, kind: 'engineer' | 'customer', uri: string): Promise<boolean> {
@@ -336,11 +400,11 @@ export const surveyDrafts = {
    * The server accepted the fields sent at `editSeq`. The draft is clean only if nothing was edited meanwhile;
    * otherwise it stays dirty so the newer edits go up on the next sync.
    */
-  async ackFields(localId: string, editSeq: number, version: number) {
-    await write(db => db.runAsync(`update survey_drafts set version = ?, lastError = null, forceOverwrite = 0,
+  async ackFields(localId: string, editSeq: number, version: number, serverBase?: string | null) {
+    await write(db => db.runAsync(`update survey_drafts set version = ?, lastError = null, forceOverwrite = 0, serverBase = coalesce(?, serverBase),
       dirty = case when editSeq = ? then 0 else dirty end,
       syncState = case when editSeq = ? and coalesce(syncState, '') <> 'submitting' and coalesce(submitRequested, 0) <> 1 then 'synced' else syncState end
-      where localId = ?`, version, editSeq, editSeq, localId))
+      where localId = ?`, version, serverBase ?? null, editSeq, editSeq, localId))
   },
 
   /** A photo reached the server: never upload it again, and remember its server id. */
@@ -348,7 +412,7 @@ export const surveyDrafts = {
     await write(async db => {
       const s = await getSurveyRow(db, localId)
       if (!s) return
-      const photos = (s.photos || []).map(p => (p.id === photoId ? { ...p, pending: 0, serverId: serverPhotoId } : p))
+      const photos = (s.photos || []).map(p => (p.id === photoId ? { ...p, pending: 0, serverId: serverPhotoId, error: null } : p))
       await db.runAsync('update survey_drafts set photos = ? where localId = ?', JSON.stringify(photos), localId)
     })
   },
@@ -398,28 +462,38 @@ export const surveysCache = {
   },
 }
 
+/**
+ * The engineer's open server work (assigned tasks and drafts, GET /surveys/assigned), kept for offline use.
+ * Owner-scoped: each row remembers the account it was loaded for, so a second account on the same phone never sees it.
+ */
 export const assignedTasksCache = {
-  async replaceAll(list: AssignedSurveyTask[]) {
+  async replaceAll(owner: string, list: AssignedSurveyTask[]) {
     await write(db => db.withTransactionAsync(async () => {
       const t = now()
-      await db.runAsync('delete from assigned_tasks')
-      for (const task of list) if (task && task.id) await upsertJson(db, 'assigned_tasks', task.id, task, t)
+      await db.runAsync(`delete from assigned_tasks where json_extract(json, '$.ownerUserId') = ? or json_extract(json, '$.ownerUserId') is null`, owner)
+      for (const task of list) if (task && task.id) await upsertJson(db, 'assigned_tasks', task.id, { ...task, ownerUserId: owner }, t)
     }))
   },
 
-  async put(list: AssignedSurveyTask[]) {
+  async put(owner: string, list: AssignedSurveyTask[]) {
     await write(db => db.withTransactionAsync(async () => {
       const t = now()
-      for (const task of list) if (task && task.id) await upsertJson(db, 'assigned_tasks', task.id, task, t)
+      for (const task of list) if (task && task.id) await upsertJson(db, 'assigned_tasks', task.id, { ...task, ownerUserId: owner }, t)
     }))
   },
 
-  async all(): Promise<AssignedSurveyTask[]> {
-    return (await allJson<AssignedSurveyTask>('assigned_tasks'))
+  async remove(id: string) {
+    await write(db => db.runAsync('delete from assigned_tasks where id = ?', id))
+  },
+
+  async all(owner: string): Promise<AssignedSurveyTask[]> {
+    return (await allJson<AssignedSurveyTask & { ownerUserId?: string }>('assigned_tasks'))
+      .filter(t => t.ownerUserId === owner)
       .sort((a, b) => (b.plannedVisitDate || b.createdAt || '').localeCompare(a.plannedVisitDate || a.createdAt || ''))
   },
 
-  async get(id: string): Promise<AssignedSurveyTask | null> {
-    return getJson<AssignedSurveyTask>('assigned_tasks', id)
+  async get(owner: string, id: string): Promise<AssignedSurveyTask | null> {
+    const t = await getJson<AssignedSurveyTask & { ownerUserId?: string }>('assigned_tasks', id)
+    return t && t.ownerUserId === owner ? t : null
   },
 }

@@ -6,6 +6,9 @@
 #   Client demo build (test API, but no developer sign-in and no editable server address on screen):
 #     powershell -File scripts\build-apk.ps1 -Profile test -ApiUrl http://192.168.1.53:5000 -NoDevLogin
 #
+#   Faster test build for the Android emulator only (one CPU type instead of four; not for real phones):
+#     powershell -File scripts\build-apk.ps1 -Profile test -Architectures x86_64
+#
 #   Production build (HTTPS API only, developer sign-in off, does not depend on this PC):
 #     powershell -File scripts\build-apk.ps1 -Profile production -ApiUrl https://solar-api.example.net -Keystore C:\keys\solar-release.jks -KeyAlias solar
 #
@@ -17,7 +20,8 @@ param(
   [string]$ApiUrl,
   [string]$Keystore,
   [string]$KeyAlias = "solar",
-  [switch]$NoDevLogin
+  [switch]$NoDevLogin,
+  [string]$Architectures          # e.g. x86_64 (emulator) or arm64-v8a; empty = all four (needed for real phones)
 )
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot          # mobile/
@@ -75,7 +79,12 @@ if ($env:ANDROID_HOME) {
 
 Push-Location android
 try {
-  .\gradlew.bat assembleRelease --no-daemon
+  if ($Architectures) {
+    if ($Profile -eq "production") { throw "Production builds must include every CPU type: leave out -Architectures" }
+    .\gradlew.bat assembleRelease --no-daemon "-PreactNativeArchitectures=$Architectures"
+  } else {
+    .\gradlew.bat assembleRelease --no-daemon
+  }
   if ($LASTEXITCODE -ne 0) { throw "Gradle build failed" }
 } finally { Pop-Location }
 $apk = Join-Path $root "android\app\build\outputs\apk\release\app-release.apk"

@@ -122,7 +122,7 @@ test('admin full tour with screenshots', async ({ page }) => {
   await expect(page.getByLabel('Company name *')).toHaveValue(/\S/, { timeout: 15_000 })
   await shot(page, 'settings-company')
   for (const [link, heading, file] of [['Logo', 'Logo', 'settings-logo'], ['Calculations', 'Survey calculations', 'settings-calculations'],
-    ['Tariffs', 'Tariffs', 'settings-tariffs'], ['Mandatory photos', 'Mandatory photos', 'settings-photos']] as const) {
+    ['Tariffs', 'Tariffs', 'settings-tariffs'], ['Suggested photos', 'Suggested photos (checklist only — never required to finish a survey)', 'settings-photos']] as const) {
     await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('link', { name: new RegExp(`^${link}`) }).click()
     await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible({ timeout: 15_000 })
     await noErrors(page)

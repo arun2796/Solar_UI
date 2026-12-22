@@ -6,6 +6,7 @@ import { Check, Copy, Download, Mail, MessageCircle, Pencil, Share2 } from 'luci
 import { api, errorMessage, fieldLabel, problemOf, statusOf } from '../../lib/api'
 import { SECTIONS, type Report, type ReportFields, type ShareLink } from '../../lib/types'
 import { invalidateReportData } from '../../lib/invalidate'
+import { maintenancePdfFileName } from '../../lib/pdfFileName'
 import { fmtDate, fmtDateTime, saveBlob, statusTone } from '../../lib/format'
 import { Badge, Button, Card, ErrorState, Field, Input, Modal, Notice, PageHeader, Select, Skeleton, Textarea } from '../../components/ui'
 
@@ -16,7 +17,11 @@ export default function ReportDetailPage() {
   const [link, setLink] = useState<ShareLink | null>(null); const [shareOpen, setShareOpen] = useState(false)
   const [copied, setCopied] = useState<'ok' | 'fail' | null>(null)
   const share = useMutation({ mutationFn: () => api.reports.shareLink(id), onSuccess: l => { setLink(l); setShareOpen(true) } })
-  const download = useMutation({ mutationFn: async () => saveBlob(await api.reports.pdfBlob(id), `${q.data?.reportRef ?? 'draft-' + id}.pdf`) })
+  // Saved as "{client}_PMC-{yyyy}-{ddMM}.pdf" from the visit date (the API's Content-Disposition name; same rule locally).
+  const download = useMutation({ mutationFn: async () => {
+    const { blob, fileName } = await api.reports.pdfFile(id)
+    saveBlob(blob, fileName ?? maintenancePdfFileName(q.data?.clientName, q.data?.fields.visitDate ?? ''))
+  } })
   if (q.isLoading) return <Skeleton rows={10} />
   if (q.isError) return <ErrorState message={errorMessage(q.error)} onRetry={() => q.refetch()} />
   const r = q.data!; const f = r.fields; const locked = r.status !== 'draft'

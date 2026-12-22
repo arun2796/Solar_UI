@@ -1,3 +1,5 @@
+import type { SurveyMath } from './surveyMath'
+
 export type SiteType = 'gated_community' | 'commercial' | 'industrial' | 'maintenance'
 export type CustomerType = 'Residential' | 'Commercial' | 'Industrial'
 export type PhaseType = '1-phase' | '3-phase'
@@ -35,6 +37,8 @@ export interface AssignedSurveyTask {
   assignmentNotes?: string
   createdAt: string
   updatedAt: string
+  version?: number
+  recommendedSystemSizeKw?: number | null
 }
 
 export interface ObstructionAreaItem {
@@ -54,6 +58,7 @@ export interface SurveySection0 {
   visitDate: string
   gpsLat: number | null
   gpsLng: number | null
+  gpsAccuracy?: number | null       // metres, only when the phone reported it
   siteType: SiteType
   clientId: string | null
 }
@@ -62,7 +67,7 @@ export interface SurveySection1 {
   contactPerson: string
   contactPhone: string
   contactEmail: string
-  customerType: CustomerType
+  customerType: CustomerType | null
   designation: string
   numberOfUnits: number | null
   numberOfTowers: number | null
@@ -72,33 +77,33 @@ export interface SurveySection2 {
   ebServiceNumbers: string[]
   sanctionedLoadKw: number | null
   contractDemandKva: number | null
-  phaseType: PhaseType
+  phaseType: PhaseType | null
   monthlyBillRs: number | null
-  tariffCategory: TariffCategory
-  netMetering: boolean
+  tariffCategory: TariffCategory | null
+  netMetering: boolean | null
   history24MonthsUnits: number | null
   history24MonthsAmount: number | null
-  tariffRateRs?: number | null      // ₹ per unit from the bill; when empty the category's rate (admin setting) is used
+  tariffRateRs?: number | null      // ₹ per unit from the bill; the only tariff used for savings estimates (never a default)
 }
 
 export interface SurveySection3 {
-  installationType: InstallationType
+  installationType: InstallationType | null
   availableAreaSqft: number | null
-  roofCondition: RoofCondition
-  orientation: RoofOrientation
-  tiltType: TiltType
+  roofCondition: RoofCondition | null
+  orientation: RoofOrientation | null
+  tiltType: TiltType | null
   tiltAngleDeg: number | null
-  hasObstructions: boolean
+  hasObstructions: boolean | null   // null = not answered; rows count only when true
   roofLengthFt: number | null
   roofWidthFt: number | null
   obstructionAreas: ObstructionAreaItem[]
   waterproofingStatus: string
-  materialAccess: MaterialAccess
+  materialAccess: MaterialAccess | null
   obstructionsDescription?: string  // what the obstructions are (water tank, lift room…)
 }
 
 export interface SurveySection4 {
-  shadowObserved: boolean
+  shadowObserved: boolean | null    // null = not answered; false (No) clears the shade values
   shadowSources: string
   timeOfObservation: string
   shadowAreaPercent: number | null
@@ -109,6 +114,8 @@ export interface SurveySection4 {
   sunHours8to10?: number | null
   sunHours10to2?: number | null
   sunHours2to5?: number | null
+  /** A total entered elsewhere (e.g. the office) without the three windows. */
+  sunHoursTotal?: number | null
 }
 
 export interface SurveySection5 {
@@ -116,7 +123,7 @@ export interface SurveySection5 {
   roofToInverterDistanceM: number | null
   inverterSpace: string
   earthingPoints: number | null
-  wifiAvailable: boolean
+  wifiAvailable: boolean | null
   ebMeterLocation: string
   acdbLocation: string
   cableRoutes: CableRouteItem[]
@@ -124,10 +131,11 @@ export interface SurveySection5 {
 }
 
 export interface SurveySection6 {
+  /** Mirror of overrides.capacityKw (the one Recommended capacity field); older drafts kept it only here. */
   recommendedCapacityKw: number | null
   mountingStructure: string
-  cableRouteFeasible: boolean
-  structuralReinforcement: boolean
+  cableRouteFeasible: boolean | null
+  structuralReinforcement: boolean | null
   safetyConstraints: string
 }
 
@@ -164,6 +172,8 @@ export interface SurveySection9 {
   annualSavingsRs: number | null
   recommendationNote: string
   conditions: string
+  panelTechnology?: string | null   // optional, e.g. "TOPCon bifacial"
+  includeFinancials?: boolean | null // show savings estimates in the report (off on the basic study)
 }
 
 export interface SurveySections {
@@ -179,28 +189,16 @@ export interface SurveySections {
   section9: SurveySection9
 }
 
+/** What a person entered: the recommendation (blank = Pending), panel count and monthly savings. */
 export interface SurveyOverrides {
   capacityKw: number | null
   numberOfPanels: number | null
+  monthlySavingsRs?: number | null
   overrideReason: string | null
 }
 
-export interface SurveyCalculations {
-  avgDailyUnits: number
-  capacityByConsumptionKw: number
-  netFreeAreaSqft: number
-  capacityByRoofKw: number
-  recommendedSystemSizeKw: number
-  numberOfPanels: number
-  areaRequiredSqft: number
-  unitsGeneratedPerMonth: number
-  monthlySavingsRs: number
-  annualSavingsRs: number
-  totalCableLengthM: number
-  isRoofShortfall: boolean
-  isShadowRisk: boolean
-  suggestedVerdict: SurveyVerdict
-}
+/** The survey numbers (same shape as the API's calculations). */
+export type SurveyCalculations = SurveyMath
 
 export interface SurveyPhotoLocal {
   id: string
@@ -213,9 +211,12 @@ export interface SurveyPhotoLocal {
   capturedAt: string
   pending: number // 1 = pending upload, 0 = uploaded
   serverId?: string | null // id of the uploaded photo on the server (needed to delete it there)
+  /** Last upload error (the photo stays pending: retry or remove it). */
+  error?: string | null
 }
 
-export type SurveyDraftSyncState = 'local' | 'syncing' | 'synced' | 'submitting' | 'submitted' | 'failed' | 'conflict'
+/** reassigned = the server refused this account (the survey was handed to someone else): kept on the phone, never sent. */
+export type SurveyDraftSyncState = 'local' | 'syncing' | 'synced' | 'submitting' | 'submitted' | 'failed' | 'conflict' | 'reassigned'
 
 export interface SurveyDraft {
   localId: string
@@ -244,116 +245,35 @@ export interface SurveyDraft {
   createdAt: string
   /** Server photo ids removed on the phone, still to be deleted on the server. */
   pendingPhotoDeletes?: string[]
-  /** 1 = the engineer chose "Send my version" after a conflict: the next upload replaces the office's changes. */
+  /** 1 = the engineer chose "Send my version" after a conflict: their values win where they entered one. */
   forceOverwrite?: number
+  /** The survey as the server last confirmed it ({ data, overrides } JSON): the base of a three-way merge on 409. */
+  serverBase?: string | null
+  /** 1 = the assigned task was opened offline: POST /start is replayed before any other upload. */
+  startPending?: number
 }
 
+/** Today in the phone's own time zone (yyyy-MM-dd), not UTC. */
+export function localDate(d = new Date()): string {
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
+}
+
+/**
+ * A new, empty survey. Everything not seen on site is null / empty: no assumed tariff, phase, roof, shade, panel or
+ * verdict. Only the visit date (today) and the site type (needed by the server) are filled.
+ */
 export function defaultSurveySections(engineerName = ''): SurveySections {
-  const today = new Date().toISOString().slice(0, 10)
   return {
-    section0: {
-      engineerName,
-      customerName: '',
-      siteAddress: '',
-      visitDate: today,
-      gpsLat: null,
-      gpsLng: null,
-      siteType: 'commercial',
-      clientId: null,
-    },
-    section1: {
-      contactPerson: '',
-      contactPhone: '',
-      contactEmail: '',
-      customerType: 'Commercial',
-      designation: '',
-      numberOfUnits: null,
-      numberOfTowers: null,
-    },
-    section2: {
-      ebServiceNumbers: [''],
-      sanctionedLoadKw: null,
-      contractDemandKva: null,
-      phaseType: '3-phase',
-      monthlyBillRs: null,
-      tariffCategory: 'LT-2',
-      netMetering: true,
-      history24MonthsUnits: null,
-      history24MonthsAmount: null,
-    },
-    section3: {
-      installationType: 'RCC',
-      availableAreaSqft: null,
-      roofCondition: 'Good',
-      orientation: 'South',
-      tiltType: 'Flat',
-      tiltAngleDeg: 10,
-      hasObstructions: false,
-      roofLengthFt: null,
-      roofWidthFt: null,
-      obstructionAreas: [],
-      waterproofingStatus: '',                 // the engineer must choose (required)
-      materialAccess: 'Stairs',
-    },
-    section4: {
-      shadowObserved: false,
-      shadowSources: '',
-      timeOfObservation: '12:00 PM',
-      shadowAreaPercent: 0,
-      sunExposure8to10: false,                 // sunny hours are entered per window (sunHours8to10…)
-      sunExposure10to2: false,
-      sunExposure2to5: false,
-    },
-    section5: {
-      // Site observations start empty: example values here could be submitted without the engineer checking the site.
-      mdbLocation: '',
-      roofToInverterDistanceM: null,
-      inverterSpace: '',
-      earthingPoints: null,
-      wifiAvailable: true,
-      ebMeterLocation: '',
-      acdbLocation: '',
-      cableRoutes: [
-        { label: 'DC Cable (Panels to Inverter)', lengthM: 0 },
-        { label: 'AC Cable (Inverter to MDB)', lengthM: 0 },
-      ],
-      earthPitLocation: '',
-    },
-    section6: {
-      recommendedCapacityKw: null,
-      mountingStructure: '',
-      cableRouteFeasible: true,
-      structuralReinforcement: false,
-      safetyConstraints: '',
-    },
-    section7: {
-      checklist: {
-        ebBill: false,
-        idProof: false,
-        roofPhotos: false,
-        panelPhoto: false,
-      },
-    },
-    section8: {
-      observations: '',
-      specialRequirements: '',
-      risks: '',
-      engineerSignatureDate: null,
-      customerSignatureDate: null,
-      engineerSigned: false,
-      customerSigned: false,
-    },
-    section9: {
-      verdict: null,
-      systemSizeKw: null,
-      numberOfPanels: null,
-      panelWp: 550,
-      areaRequiredSqft: null,
-      monthlyGenerationUnits: null,
-      monthlySavingsRs: null,
-      annualSavingsRs: null,
-      recommendationNote: '',
-      conditions: '',
-    },
+    section0: { engineerName, customerName: '', siteAddress: '', visitDate: localDate(), gpsLat: null, gpsLng: null, gpsAccuracy: null, siteType: 'commercial', clientId: null },
+    section1: { contactPerson: '', contactPhone: '', contactEmail: '', customerType: null, designation: '', numberOfUnits: null, numberOfTowers: null },
+    section2: { ebServiceNumbers: [''], sanctionedLoadKw: null, contractDemandKva: null, phaseType: null, monthlyBillRs: null, tariffCategory: null, netMetering: null, history24MonthsUnits: null, history24MonthsAmount: null, tariffRateRs: null },
+    section3: { installationType: null, availableAreaSqft: null, roofCondition: null, orientation: null, tiltType: null, tiltAngleDeg: null, hasObstructions: null, roofLengthFt: null, roofWidthFt: null, obstructionAreas: [], waterproofingStatus: '', materialAccess: null },
+    section4: { shadowObserved: null, shadowSources: '', timeOfObservation: '', shadowAreaPercent: null, sunExposure8to10: false, sunExposure10to2: false, sunExposure2to5: false, sunHours8to10: null, sunHours10to2: null, sunHours2to5: null },
+    section5: { mdbLocation: '', roofToInverterDistanceM: null, inverterSpace: '', earthingPoints: null, wifiAvailable: null, ebMeterLocation: '', acdbLocation: '', cableRoutes: [], earthPitLocation: '' },
+    section6: { recommendedCapacityKw: null, mountingStructure: '', cableRouteFeasible: null, structuralReinforcement: null, safetyConstraints: '' },
+    section7: { checklist: { ebBill: false, idProof: false, roofPhotos: false, panelPhoto: false } },
+    section8: { observations: '', specialRequirements: '', risks: '', engineerSignatureDate: null, customerSignatureDate: null, engineerSigned: false, customerSigned: false },
+    section9: { verdict: null, systemSizeKw: null, numberOfPanels: null, panelWp: null, areaRequiredSqft: null, monthlyGenerationUnits: null, monthlySavingsRs: null, annualSavingsRs: null, recommendationNote: '', conditions: '', panelTechnology: null, includeFinancials: null },
   }
 }

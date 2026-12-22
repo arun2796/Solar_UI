@@ -5,7 +5,7 @@ import { surveyDrafts } from '../db'
 import type { SurveyDraft } from '../lib/surveyTypes'
 import { authStore } from '../lib/auth'
 import { syncStore } from '../lib/store'
-import { keepMyVersion, surveySyncEngine } from '../sync/surveySyncEngine'
+import { keepMyVersion, surveySyncEngine, takeServerVersion } from '../sync/surveySyncEngine'
 import { Button, Empty, Screen, StateBadge } from '../components/ui'
 import { colors, font, space } from '../theme'
 
@@ -101,11 +101,18 @@ export function SurveyDrafts({ header }: { header?: ReactNode }) {
               </Text>
             )}
             {d.syncState === 'conflict' && (
-              <Button title="Send my version" variant="secondary" style={{ marginTop: space.sm }}
-                onPress={() => Alert.alert('Replace the office changes?', 'The copy on this phone will replace what the office changed in this survey.', [
-                  { text: 'Cancel', style: 'cancel' },
-                  { text: 'Send my version', style: 'destructive', onPress: () => void keepMyVersion(d.localId).then(reload) },
-                ])} />
+              <View style={{ flexDirection: 'row', gap: space.sm, marginTop: space.sm }}>
+                <Button title="Send my version" variant="secondary" style={{ flex: 1 }}
+                  onPress={() => Alert.alert('Keep your values?', 'For the fields changed on both sides, the values you entered on this phone are kept. Fields you left empty keep the office value; other office changes are kept too.', [
+                    { text: 'Cancel', style: 'cancel' },
+                    { text: 'Send my version', onPress: () => void keepMyVersion(d.localId).then(reload) },
+                  ])} />
+                <Button title="Use office version" variant="secondary" style={{ flex: 1 }}
+                  onPress={() => Alert.alert('Use the office version?', 'Your unsent changes to this survey are replaced by the server copy.', [
+                    { text: 'Cancel', style: 'cancel' },
+                    { text: 'Use office version', style: 'destructive', onPress: () => void takeServerVersion(d.localId).then(reload).catch(e => Alert.alert('Not loaded', e?.message ?? 'Try again when online.')) },
+                  ])} />
+              </View>
             )}
           </Pressable>
         )}

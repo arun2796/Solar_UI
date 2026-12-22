@@ -1,5 +1,6 @@
 import axios, { AxiosError } from 'axios'
-import { File, Paths } from 'expo-file-system'
+import { Directory, File, Paths } from 'expo-file-system'
+import { sanitizeFileName } from './pdfFileName'
 import { config } from './config'
 import { accessToken, refresh, type AuthResponse, type DevUser } from './auth'
 import { syncStore } from './store'
@@ -36,6 +37,19 @@ export function errorMessage(e: unknown): string {
   const p = problemOf(e)
   if (p.errors && Object.keys(p.errors).length) return Object.entries(p.errors).map(([k, v]) => `${labelForKey(k)}: ${v.join(', ')}`).join('\n')
   return p.detail ?? p.title ?? 'Request failed'
+}
+
+/**
+ * Where a downloaded PDF is saved: its own new folder in the cache, under the exact suggested name (Unicode kept, e.g.
+ * "VGN Stafford_PMC-2026-2212.pdf"), so the share sheet shows that name and a second download never replaces an
+ * earlier file of the same name.
+ */
+function downloadTarget(fileName: string): File {
+  const cut = fileName.toLowerCase().endsWith('.pdf') ? fileName.length - 4 : fileName.length
+  const name = `${sanitizeFileName(fileName.slice(0, cut)) || 'document'}.pdf`
+  const dir = new Directory(Paths.cache, 'pdf', `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`)
+  dir.create({ intermediates: true, idempotent: true })
+  return new File(dir, name)
 }
 
 export const api = {
@@ -86,12 +100,9 @@ export const api = {
     submit: (id: string, version: number, nextVisitDate?: string | null) => http.post<SubmitResult>(`/reports/${id}/submit`, { version, nextVisitDate }).then(r => r.data),
     /** Downloads the PDF to the cache directory. Refreshes the session and retries once on 401. */
     downloadPdf: async (id: string, fileName: string): Promise<File> => {
-      const safeName = fileName.replace(/[^\w.-]+/g, '_')
       const attempt = async (token: string | null) => {
         if (!token) throw new Error('You are signed out. Sign in again to download the PDF.')
-        const dest = new File(Paths.cache, safeName)
-        if (dest.exists) dest.delete()
-        return File.downloadFileAsync(`${config.apiUrl}/reports/${id}/pdf?download=true`, dest, { headers: { Authorization: `Bearer ${token}` } })
+        return File.downloadFileAsync(`${config.apiUrl}/reports/${id}/pdf?download=true`, downloadTarget(fileName), { headers: { Authorization: `Bearer ${token}` } })
       }
       try { return await attempt(await accessToken()) }
       catch (e) {
@@ -108,6 +119,10 @@ export const api = {
   surveys: {
     assigned: () =>
       http.get<any>('/surveys/assigned').then(r => (Array.isArray(r.data) ? r.data : r.data?.items ?? [])),
+    /** Assigned tasks and drafts to continue (including ones reassigned to this account), one page. */
+    assignedPage: (page: number, pageSize: number) =>
+      http.get<any>('/surveys/assigned', { params: { page, pageSize } }).then(r =>
+        Array.isArray(r.data) ? { items: r.data, total: r.data.length } : { items: r.data?.items ?? [], total: r.data?.total ?? 0 }),
     start: (id: string) => http.post<any>(`/surveys/${id}/start`).then(r => r.data),
     list: async (params?: { status?: string; page?: number; pageSize?: number }) => {
       const r = await http.get<Paged<any>>('/surveys', { params: { pageSize: 100, ...params } })
@@ -145,10 +160,12 @@ export const api = {
         longitude?: number | null
         takenAt?: string | null
         fileUri: string
+        clientPhotoId?: string | null   // the phone's photo id: a retried upload returns the stored photo
       }
     ) => {
       const form = new FormData()
       form.append('sectionNumber', String(params.sectionNumber))
+      if (params.clientPhotoId) form.append('clientPhotoId', params.clientPhotoId)
       if (params.tag) form.append('tag', params.tag)
       if (params.caption) form.append('caption', params.caption)
       if (params.latitude != null) form.append('latitude', String(params.latitude))
@@ -166,12 +183,9 @@ export const api = {
     submit: (id: string, version: number, data: any, overrides?: any) =>
       http.post<any>(`/surveys/${id}/submit`, { version: version && version > 0 ? version : 1, data, overrides }).then(r => r.data),
     downloadPdf: async (id: string, fileName: string): Promise<File> => {
-      const safeName = fileName.replace(/[^\w.-]+/g, '_')
       const attempt = async (token: string | null) => {
         if (!token) throw new Error('You are signed out. Sign in again to download the PDF.')
-        const dest = new File(Paths.cache, safeName)
-        if (dest.exists) dest.delete()
-        return File.downloadFileAsync(`${config.apiUrl}/surveys/${id}/pdf?download=true`, dest, {
+        return File.downloadFileAsync(`${config.apiUrl}/surveys/${id}/pdf?download=true`, downloadTarget(fileName), {
           headers: { Authorization: `Bearer ${token}` },
         })
       }

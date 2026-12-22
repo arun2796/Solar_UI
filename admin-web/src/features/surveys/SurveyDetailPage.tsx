@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
@@ -19,7 +19,10 @@ import {
 } from 'lucide-react'
 import { api, errorMessage } from '../../lib/api'
 import { fmtDateTime, saveBlob } from '../../lib/format'
-import type { SurveyStatus } from '../../lib/types'
+import { surveyPdfFileName } from '../../lib/pdfFileName'
+import { fmt } from '../../lib/surveyMath'
+import { invalidateSurveyData } from '../../lib/invalidate'
+import type { SurveyCalculations, SurveyStatus, SurveyVerdict } from '../../lib/types'
 import { Badge, Button, Card, ErrorState, Input, Modal, Notice, Select, Skeleton } from '../../components/ui'
 import { useRole } from '../../lib/useMe'
 import { SurveyComments } from './SurveyComments'
@@ -41,7 +44,8 @@ export default function SurveyDetailPage() {
 
   const [editModalOpen, setEditModalOpen] = useState(false)
   const [pdfPreviewOpen, setPdfPreviewOpen] = useState(false)
-  const [pdfBlobUrl, setPdfBlobUrl] = useState<string | null>(null)
+  // The preview belongs to one survey version: after an edit (new version) it is fetched again.
+  const [pdf, setPdf] = useState<{ url: string; version: number } | null>(null)
   const [pdfLoading, setPdfLoading] = useState(false)
   const [pdfError, setPdfError] = useState<string | null>(null)
   const [downloadError, setDownloadError] = useState<string | null>(null)
@@ -101,24 +105,28 @@ export default function SurveyDetailPage() {
     mutationFn: async () => {
       if (!id) return
       setDownloadError(null)
-      const blob = await api.surveys.pdfBlob(id)
-      saveBlob(blob, `${query.data?.surveyRef || 'survey-' + id}.pdf`)
+      const blob = await api.surveys.pdfBlob(id, query.data?.version)
+      saveBlob(blob, surveyPdfFileName(query.data?.surveyRef, id))
     },
     onError: err => {
       setDownloadError(errorMessage(err))
     },
   })
 
-  const handlePreviewPdf = async () => {
+  const clearPdf = () => setPdf(old => { if (old) URL.revokeObjectURL(old.url); return null })
+
+  /** Opens the preview; fetches the PDF unless the one shown is already for the current survey version. */
+  const handlePreviewPdf = async (force = false) => {
     if (!id) return
     setPdfPreviewOpen(true)
-    if (pdfBlobUrl) return
+    const version = query.data?.version ?? 0
+    if (!force && pdf && pdf.version === version) return
     setPdfLoading(true)
     setPdfError(null)
     try {
-      const blob = await api.surveys.pdfBlob(id)
+      const blob = await api.surveys.pdfBlob(id, version)          // ?v=<version>: never a cached copy of an older version
       const url = URL.createObjectURL(blob)
-      setPdfBlobUrl(url)
+      setPdf(old => { if (old) URL.revokeObjectURL(old.url); return { url, version } })
     } catch (err) {
       setPdfError(errorMessage(err))
     } finally {
@@ -148,8 +156,30 @@ export default function SurveyDetailPage() {
   const s5 = d.section5 || {}
   const s6 = d.section6 || {}
   const s9 = d.section9 || {}
-  const calcs = s.calculations || {}
+  const calcs: SurveyCalculations = s.calculations || {}
   const overrides = s.overrides
+  const canReassign = isAdmin && (s.status === 'assigned' || s.status === 'draft')
+  const num = (v: number | null | undefined) => (typeof v === 'number' && Number.isFinite(v) ? v : null)
+  const inr = (v: number) => v.toLocaleString('en-IN', { maximumFractionDigits: 2 })
+  const verdictText: Record<SurveyVerdict, string> = { FEASIBLE: 'Feasible', CONDITIONAL: 'Conditional', NOT_FEASIBLE: 'Not feasible' }
+  const recommendedKw = num(calcs.recommendedSystemSizeKw)
+  const recommendationLabel = recommendedKw == null ? 'Pending — not entered yet'
+    : calcs.recommendationSource === 'manual' ? 'Entered by the engineer / office'
+    : calcs.recommendationSource === 'estimate' ? 'Estimate (older survey)' : null
+  const panels = num(calcs.numberOfPanels)
+  const panelWp = num(calcs.panelWpUsed)
+  const panelTech = calcs.panelTechnology || s9.panelTechnology || null
+  const actualKwp = num(calcs.actualArrayKwp)
+  const diffKw = num(calcs.arrayDifferenceKw)
+  const monthlySavings = num(calcs.monthlySavingsRs)
+  const annualSavings = num(calcs.annualSavingsRs)
+  const genAssumption = num(calcs.assumptions?.generationPerKwPerDay)
+  const roofWarnings = calcs.roofWarnings?.length ? calcs.roofWarnings
+    : calcs.isRoofShortfall && num(calcs.capacityByRoofKw) != null && num(calcs.capacityByConsumptionKw) != null
+      ? [`Roof supports ${fmt(calcs.capacityByRoofKw!)} kW, less than the ${fmt(calcs.capacityByConsumptionKw!)} kW the bills need.`]
+      : calcs.isRoofShortfall ? ['The usable roof area supports less than the recommended capacity.'] : []
+  const shadowWarnings = calcs.shadowWarnings?.length ? calcs.shadowWarnings
+    : calcs.isShadowRisk ? ['Shade above 30% of the area or measured shadow-free sunlight below 6 hours a day (saved by an older version; re-save the survey to see the exact reason).'] : []
 
   const statusBadgeMap: Record<SurveyStatus, 'green' | 'amber' | 'blue' | 'red' | 'slate'> = {
     assigned: 'blue',
@@ -210,7 +240,7 @@ export default function SurveyDetailPage() {
               <BadgeCheck className="mr-1.5 h-4 w-4" /> Approve for proposal
             </Button>
           )}
-          {isAdmin && (
+          {canReassign && (
             <Button
               variant="secondary"
               onClick={() => setReassignModalOpen(true)}
@@ -230,7 +260,7 @@ export default function SurveyDetailPage() {
           <Button
             variant="secondary"
             disabled={s.status === 'assigned'}
-            onClick={handlePreviewPdf}
+            onClick={() => void handlePreviewPdf()}
             title={s.status === 'assigned' ? 'PDF preview is not available for assigned tasks until the survey has been started' : undefined}
           >
             <Eye className="mr-1.5 h-4 w-4" /> Preview PDF
@@ -302,7 +332,7 @@ export default function SurveyDetailPage() {
               {s.plannedVisitDate && <> Planned visit date: <span className="font-semibold text-slate-900">{s.plannedVisitDate}</span>.</>}
             </p>
           </div>
-          {isAdmin && (
+          {canReassign && (
             <Button variant="secondary" onClick={() => setReassignModalOpen(true)} className="shrink-0 bg-white hover:bg-sky-100">
               <UserCheck className="mr-1.5 h-4 w-4" /> Reassign Engineer
             </Button>
@@ -310,82 +340,90 @@ export default function SurveyDetailPage() {
         </div>
       )}
 
-      {/* Top System Sizing & Financial Estimates Cards */}
+      {/* Top System Sizing & Financial Estimates Cards: blank / "Pending" when unknown, never 0 or a default */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className="rounded-xl bg-white shadow-card ring-1 ring-slate-900/6 p-5">
           <div className="text-[13px] font-medium text-slate-500">Recommended Capacity</div>
           <div className="mt-2 text-3xl font-extrabold text-slate-900">
-            {calcs.recommendedSystemSizeKw ?? s9.systemSizeKw ?? '—'} <span className="text-lg font-normal">kW</span>
+            {recommendedKw != null ? <>{fmt(recommendedKw)} <span className="text-lg font-normal">kW</span></> : <span className="text-2xl text-slate-400">Pending</span>}
           </div>
-          <div className="mt-1 text-xs text-slate-500">
-            {calcs.numberOfPanels ?? s9.numberOfPanels ?? '—'} panels (550 Wp)
-          </div>
+          {recommendationLabel && <div className="mt-1 text-xs text-slate-500">{recommendationLabel}</div>}
+          {panels != null && panelWp != null && (
+            <div className="mt-1 text-xs text-slate-600">
+              {inr(panels)} panels × {fmt(panelWp)} Wp{calcs.panelCountSource === 'suggested' ? ' (suggested count)' : ''}
+              {panelTech && <> · {panelTech}</>}
+            </div>
+          )}
+          {(panels == null || panelWp == null) && panelTech && <div className="mt-1 text-xs text-slate-600">{panelTech}</div>}
+          {actualKwp != null && (
+            <div className="mt-1 text-xs text-slate-500">
+              Actual array: {fmt(actualKwp)} kWp
+              {diffKw != null && diffKw !== 0 && recommendedKw != null && <> ({diffKw < 0 ? '−' : '+'}{fmt(Math.abs(diffKw))} kW vs {fmt(recommendedKw)} kW recommendation)</>}
+            </div>
+          )}
         </div>
 
         <div className="rounded-xl bg-white shadow-card ring-1 ring-slate-900/6 p-5">
           <div className="text-[13px] font-medium text-slate-500">Est. Monthly Generation</div>
           <div className="mt-2 text-3xl font-extrabold text-sky-700">
-            {calcs.unitsGeneratedPerMonth?.toLocaleString('en-IN') ?? s9.monthlyGenerationUnits?.toLocaleString('en-IN') ?? '—'} <span className="text-lg font-normal">Units</span>
+            {num(calcs.unitsGeneratedPerMonth) != null ? <>{inr(calcs.unitsGeneratedPerMonth!)} <span className="text-lg font-normal">Units</span></> : <span className="text-2xl text-slate-400">Pending</span>}
           </div>
-          <div className="mt-1 text-xs text-slate-500">Based on 4 daily peak sun hours</div>
+          <div className="mt-1 text-xs text-slate-500">
+            {genAssumption != null ? `Estimate: assumes ${fmt(genAssumption)} units per kW per day (generation assumption, not measured sunlight)` : 'Estimate from the recommended capacity'}
+          </div>
         </div>
 
         <div className="rounded-xl bg-white shadow-card ring-1 ring-slate-900/6 p-5">
-          <div className="text-[13px] font-medium text-slate-500">Est. Annual Savings</div>
+          <div className="text-[13px] font-medium text-slate-500">{calcs.savingsSource === 'estimate' ? 'Est. Annual Savings' : 'Annual Savings'}</div>
           <div className="mt-2 text-3xl font-extrabold text-emerald-700">
-            ₹{calcs.annualSavingsRs?.toLocaleString('en-IN') ?? s9.annualSavingsRs?.toLocaleString('en-IN') ?? '—'}
+            {annualSavings != null ? `₹${inr(annualSavings)}` : <span className="text-2xl text-slate-400">Not entered</span>}
           </div>
           <div className="mt-1 text-xs text-slate-500">
-            ₹{calcs.monthlySavingsRs?.toLocaleString('en-IN') ?? s9.monthlySavingsRs?.toLocaleString('en-IN') ?? '—'} / month
+            {monthlySavings != null && <>₹{inr(monthlySavings)} / month · </>}
+            {calcs.savingsSource === 'manual' ? 'Entered (monthly × 12)'
+              : calcs.savingsSource === 'estimate' ? `Estimate: kW × ${genAssumption != null ? fmt(genAssumption) : '—'} units/kW/day × ${fmt(calcs.assumptions?.daysInMonth ?? 30)} days × ₹${num(calcs.tariffRateUsed) != null ? fmt(calcs.tariffRateUsed!) : '—'}/unit`
+              : monthlySavings == null ? 'No savings stated' : ''}
+            {monthlySavings != null && <> · {s9.includeFinancials ? 'shown in the PDF' : 'not shown in the PDF'}</>}
           </div>
         </div>
 
         <div className="rounded-xl bg-white shadow-card ring-1 ring-slate-900/6 p-5">
           <div className="text-[13px] font-medium text-slate-500">Net Free Roof Area</div>
           <div className="mt-2 text-3xl font-extrabold text-slate-900">
-            {calcs.netFreeAreaSqft?.toLocaleString('en-IN') ?? '—'} <span className="text-lg font-normal">sq.ft</span>
+            {num(calcs.netFreeAreaSqft) != null ? <>{inr(calcs.netFreeAreaSqft!)} <span className="text-lg font-normal">sq.ft</span></> : <span className="text-2xl text-slate-400">—</span>}
           </div>
           <div className="mt-1 text-xs text-slate-500">
-            Gross area: {s3.availableAreaSqft ?? (s3.lengthFt && s3.widthFt ? s3.lengthFt * s3.widthFt : '—')} sq.ft
+            Gross area: {num(calcs.grossAreaSqft) != null ? inr(calcs.grossAreaSqft!) : s3.availableAreaSqft ?? (s3.lengthFt != null && s3.widthFt != null ? s3.lengthFt * s3.widthFt : '—')} sq.ft
           </div>
         </div>
       </div>
 
-      {/* Warning Banners */}
-      {calcs.isRoofShortfall && (
+      {/* Warning Banners: the reason for each warning, in words */}
+      {roofWarnings.length > 0 && (
         <div className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-amber-900">
           <h4 className="font-bold flex items-center gap-1.5">
-            <ShieldAlert className="h-5 w-5 text-amber-600" /> Roof Shortfall Warning
+            <ShieldAlert className="h-5 w-5 text-amber-600" /> Roof Warning
           </h4>
-          <p className="text-sm mt-1">
-            Available shadow-free roof area supports {calcs.capacityByRoofKw} kW, which is less than the client's consumption requirement of {calcs.capacityByConsumptionKw} kW.
-          </p>
+          <ul className="mt-1 list-disc space-y-0.5 pl-6 text-sm">{roofWarnings.map(w => <li key={w}>{w}</li>)}</ul>
         </div>
       )}
 
-      {calcs.isShadowRisk && (
+      {shadowWarnings.length > 0 && (
         <div className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-amber-900">
           <h4 className="font-bold flex items-center gap-1.5">
-            <ShieldAlert className="h-5 w-5 text-amber-600" /> Shadow Risk Warning
+            <ShieldAlert className="h-5 w-5 text-amber-600" /> Shadow Warning
           </h4>
-          <p className="text-sm mt-1">
-            Shadow area exceeds 30% or daily sunlight exposure is under 6 hours. Elevated structure or power optimizers recommended.
-          </p>
+          <ul className="mt-1 list-disc space-y-0.5 pl-6 text-sm">{shadowWarnings.map(w => <li key={w}>{w}</li>)}</ul>
         </div>
       )}
 
-      {/* Overrides Banner if applied */}
+      {/* Note given with the recommendation */}
       {overrides?.overrideReason && (
         <div className="rounded-lg border border-sky-300 bg-sky-50 p-4 text-sky-900">
           <h4 className="font-bold flex items-center gap-1.5">
-            <Zap className="h-5 w-5 text-sky-600" /> Manual System Sizing Override Applied
+            <Zap className="h-5 w-5 text-sky-600" /> Note on the recommendation
           </h4>
-          <p className="text-sm mt-1">
-            <span className="font-semibold">Reason:</span> {overrides.overrideReason}
-          </p>
-          <p className="text-xs text-sky-700 mt-1">
-            Capacity Override: {overrides.overrideSystemSizeKw ?? 'None'} kW | Panels Override: {overrides.overrideNumberOfPanels ?? 'None'}
-          </p>
+          <p className="text-sm mt-1">{overrides.overrideReason}</p>
         </div>
       )}
 
@@ -402,7 +440,7 @@ export default function SurveyDetailPage() {
                 Created and assigned by {s.assignedByUserName || 'Operations'} {s.assignedAt ? `on ${fmtDateTime(s.assignedAt)}` : ''}
               </p>
             </div>
-            {isAdmin && (
+            {canReassign && (
               <Button variant="secondary" onClick={() => setReassignModalOpen(true)} className="text-xs py-1 px-2.5">
                 <UserCheck className="mr-1.5 h-3.5 w-3.5" /> Reassign
               </Button>
@@ -524,11 +562,11 @@ export default function SurveyDetailPage() {
           <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
             <div>
               <dt className="text-slate-500">Sanctioned Load</dt>
-              <dd className="font-medium text-slate-900">{s2.sanctionedLoadKw ? `${s2.sanctionedLoadKw} kW` : '—'}</dd>
+              <dd className="font-medium text-slate-900">{s2.sanctionedLoadKw != null ? `${s2.sanctionedLoadKw} kW` : '—'}</dd>
             </div>
             <div>
               <dt className="text-slate-500">Contract Demand</dt>
-              <dd className="font-medium text-slate-900">{s2.contractDemandKva ? `${s2.contractDemandKva} kVA` : '—'}</dd>
+              <dd className="font-medium text-slate-900">{s2.contractDemandKva != null ? `${s2.contractDemandKva} kVA` : '—'}</dd>
             </div>
             <div>
               <dt className="text-slate-500">Phase Type</dt>
@@ -536,11 +574,11 @@ export default function SurveyDetailPage() {
             </div>
             <div>
               <dt className="text-slate-500">Monthly Bill</dt>
-              <dd className="font-medium text-slate-900">{s2.monthlyBillRs ? `₹${s2.monthlyBillRs.toLocaleString('en-IN')}` : '—'}</dd>
+              <dd className="font-medium text-slate-900">{s2.monthlyBillRs != null ? `₹${s2.monthlyBillRs.toLocaleString('en-IN')}` : '—'}</dd>
             </div>
             <div>
               <dt className="text-slate-500">Tariff Category</dt>
-              <dd className="font-medium text-slate-900">{s2.tariffCategory || '—'} (₹{s2.tariffRateRsPerUnit || 7}/unit)</dd>
+              <dd className="font-medium text-slate-900">{s2.tariffCategory || '—'}{s2.tariffRateRsPerUnit != null ? ` (₹${s2.tariffRateRsPerUnit}/unit)` : ''}</dd>
             </div>
             <div>
               <dt className="text-slate-500">Net Metering</dt>
@@ -569,7 +607,7 @@ export default function SurveyDetailPage() {
             </div>
             <div>
               <dt className="text-slate-500">Orientation & Tilt</dt>
-              <dd className="font-medium text-slate-900">{s3.orientation || '—'} ({s3.tilt || 'Flat'}, {s3.tiltAngleDeg ?? 10}°)</dd>
+              <dd className="font-medium text-slate-900">{s3.orientation || '—'}{(s3.tilt || s3.tiltAngleDeg != null) && <> ({[s3.tilt, s3.tiltAngleDeg != null ? `${s3.tiltAngleDeg}°` : null].filter(Boolean).join(', ')})</>}</dd>
             </div>
             <div>
               <dt className="text-slate-500">Material Access</dt>
@@ -607,12 +645,12 @@ export default function SurveyDetailPage() {
               <dd className="font-medium text-slate-900">{s4.shadowAreaPercent != null ? `${s4.shadowAreaPercent}%` : '—'}</dd>
             </div>
             <div>
-              <dt className="text-slate-500">Direct Sun Exposure</dt>
-              <dd className="font-medium text-slate-900">{s4.totalShadowFreeSunHours ? `${s4.totalShadowFreeSunHours} hours/day` : '—'}</dd>
+              <dt className="text-slate-500">Measured Shadow-free Sunlight</dt>
+              <dd className="font-medium text-slate-900">{s4.totalShadowFreeSunHours != null ? `${s4.totalShadowFreeSunHours} hours/day` : 'Not measured'}</dd>
             </div>
             <div className="col-span-2">
               <dt className="text-slate-500">Sources of Shadow</dt>
-              <dd className="font-medium text-slate-900">{s4.shadowSources || 'None reported'}</dd>
+              <dd className="font-medium text-slate-900">{s4.shadowSources || '—'}</dd>
             </div>
           </dl>
         </Card>
@@ -627,7 +665,7 @@ export default function SurveyDetailPage() {
             </div>
             <div>
               <dt className="text-slate-500">Roof-to-Inverter Distance</dt>
-              <dd className="font-medium text-slate-900">{s5.roofToInverterDistanceM ? `${s5.roofToInverterDistanceM} m` : '—'}</dd>
+              <dd className="font-medium text-slate-900">{s5.roofToInverterDistanceM != null ? `${s5.roofToInverterDistanceM} m` : '—'}</dd>
             </div>
             <div>
               <dt className="text-slate-500">EB Meter Location</dt>
@@ -661,7 +699,16 @@ export default function SurveyDetailPage() {
             <div>
               <dt className="text-slate-500">Cable Route & Structural Feasibility</dt>
               <dd className="font-medium text-slate-900">
-                Cable Feasible: {s6.cableRouteFeasible || 'YES'} | Reinforcement Needed: {s6.structuralReinforcementNeeded || 'NO'}
+                Cable Feasible: {s6.cableRouteFeasible || '—'} | Reinforcement Needed: {s6.structuralReinforcementNeeded || '—'}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-slate-500">Verdict</dt>
+              <dd className="font-medium text-slate-900">
+                Recorded: {s.verdict ? verdictText[s.verdict] : <span className="text-slate-500">Not recorded</span>}
+                <span className="block text-xs font-normal text-slate-500">
+                  Suggested from the entered values: {calcs.suggestedVerdict ? verdictText[calcs.suggestedVerdict] : 'none yet'} (a suggestion only)
+                </span>
               </dd>
             </div>
             {s6.safetyAndAccessConstraints && (
@@ -693,15 +740,7 @@ export default function SurveyDetailPage() {
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
             {s.photos.map(p => (
               <div key={p.id} className="group relative overflow-hidden rounded-lg border border-slate-200 bg-slate-50">
-                <img
-                  src={p.filePath.startsWith('http') ? p.filePath : `${api.surveys.pdfUrl(s.id).replace('/pdf', '')}/photos`}
-                  alt={p.caption || 'Survey Photo'}
-                  className="h-36 w-full object-cover transition-transform group-hover:scale-105"
-                  onError={e => {
-                    // Fallback to placeholder if backend photo URL format differs
-                    e.currentTarget.style.display = 'none'
-                  }}
-                />
+                <SurveyPhotoImage surveyId={s.id} photoId={p.id} alt={p.caption || 'Survey photo'} />
                 <div className="p-2">
                   <div className="text-xs font-semibold uppercase text-sky-800">{p.tag || `Section ${p.sectionNumber}`}</div>
                   {p.caption && <div className="truncate text-xs text-slate-500" title={p.caption}>{p.caption}</div>}
@@ -818,7 +857,7 @@ export default function SurveyDetailPage() {
                 onChange={e => setInternalComments(e.target.value)}
                 rows={3}
                 className="w-full rounded-lg border border-slate-200 p-3 text-sm transition-[border-color,box-shadow] duration-200 hover:border-slate-300 focus:border-sky-500 focus:outline-none focus:ring-4 focus:ring-sky-500/15"
-                placeholder="e.g. Approved capacity 25kW; quote prepared with mono PERC modules"
+                placeholder="e.g. Approved capacity 25 kW; quote prepared"
               />
             </div>
 
@@ -930,8 +969,8 @@ export default function SurveyDetailPage() {
           onClose={() => setReassignModalOpen(false)}
           survey={s}
           onReassigned={() => {
-            void qc.invalidateQueries({ queryKey: ['survey', id] })
-            void qc.invalidateQueries({ queryKey: ['surveys'] })
+            invalidateSurveyData(qc, id)
+            clearPdf()
           }}
         />
       )}
@@ -943,7 +982,7 @@ export default function SurveyDetailPage() {
           onClose={() => setEditModalOpen(false)}
           survey={s}
           onUpdated={() => {
-            setPdfBlobUrl(null)
+            clearPdf()          // the next preview fetches the regenerated PDF for the new version
           }}
         />
       )}
@@ -965,16 +1004,14 @@ export default function SurveyDetailPage() {
             {pdfError && (
               <ErrorState
                 message={pdfError}
-                onRetry={() => {
-                  setPdfBlobUrl(null)
-                  void handlePreviewPdf()
-                }}
+                onRetry={() => void handlePreviewPdf(true)}
               />
             )}
-            {pdfBlobUrl && !pdfLoading && !pdfError && (
+            {pdf && !pdfLoading && !pdfError && (
               <iframe
+                key={pdf.url}
                 title="Survey PDF Preview"
-                src={pdfBlobUrl}
+                src={pdf.url}
                 className="h-[75vh] w-full rounded border border-slate-200"
               />
             )}
@@ -985,10 +1022,7 @@ export default function SurveyDetailPage() {
               <div className="flex gap-2">
                 <Button
                   variant="secondary"
-                  onClick={() => {
-                    setPdfBlobUrl(null)
-                    void handlePreviewPdf()
-                  }}
+                  onClick={() => void handlePreviewPdf(true)}
                 >
                   Refresh
                 </Button>
@@ -1007,5 +1041,24 @@ export default function SurveyDetailPage() {
         </Modal>
       )}
     </div>
+  )
+}
+
+/** A survey photo loaded with the sign-in token (GET /surveys/{id}/photos/{photoId}/file), shown from a blob URL. */
+function SurveyPhotoImage({ surveyId, photoId, alt }: { surveyId: string; photoId: string; alt: string }) {
+  const q = useQuery({
+    queryKey: ['survey-photo', surveyId, photoId],
+    queryFn: () => api.surveys.photoBlob(surveyId, photoId),
+    staleTime: Infinity,
+    retry: 1,
+  })
+  const url = useMemo(() => (q.data ? URL.createObjectURL(q.data) : null), [q.data])
+  useEffect(() => () => { if (url) URL.revokeObjectURL(url) }, [url])
+  if (q.isError) return <div className="flex h-36 w-full items-center justify-center text-xs text-slate-400">Photo could not be loaded</div>
+  if (!url) return <div className="h-36 w-full animate-pulse bg-slate-100" />
+  return (
+    <a href={url} target="_blank" rel="noreferrer">
+      <img src={url} alt={alt} className="h-36 w-full object-cover transition-transform group-hover:scale-105" />
+    </a>
   )
 }

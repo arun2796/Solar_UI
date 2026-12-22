@@ -3,6 +3,7 @@ import { BackHandler, Text, View } from 'react-native'
 import { useLocalSearchParams, useRouter } from 'expo-router'
 import * as Sharing from 'expo-sharing'
 import { drafts, type Draft } from '../../../../db'
+import { maintenancePdfFileName } from '../../../../lib/pdfFileName'
 import { api } from '../../../../lib/api'
 import { fmtDate } from '../../../../lib/types'
 import { Button, Loading, NotFound, Screen } from '../../../../components/ui'
@@ -24,7 +25,7 @@ export default function Success() {
     setBusy(true); setMsg(null)
     try {
       if (!(await Sharing.isAvailableAsync())) { setMsg('Sharing is not supported on this device'); return }
-      const file = await api.reports.downloadPdf(d.serverId, `${d.reportRef ?? 'report'}.pdf`)
+      const file = await api.reports.downloadPdf(d.serverId, maintenancePdfFileName(d.clientName, d.fields.visitDate))
       await Sharing.shareAsync(file.uri, { mimeType: 'application/pdf', dialogTitle: `Share ${d.reportRef}`, UTI: 'com.adobe.pdf' })
     } catch (e) { setMsg((e as Error).message) } finally { setBusy(false) }
   }
