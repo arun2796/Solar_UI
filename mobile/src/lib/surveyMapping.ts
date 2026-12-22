@@ -5,7 +5,7 @@
 //  - Shadow observed = No clears the inactive shade values (sources, time, shade %);
 //  - obstruction rows count only when "Obstructions on roof" is Yes;
 //  - the one Recommended capacity, panel count and monthly savings live in the overrides (form version 2).
-import { FORM_VERSION, initialRecommendedKw, resolveSurvey, round2, type MathSettings, type SurveyMath } from './surveyMath.ts'
+import { FORM_VERSION, initialRecommendedKw, resolveSurvey, withoutLegacyFillers, round2, type MathSettings, type SurveyMath } from './surveyMath.ts'
 import type {
   CustomerType, InstallationType, MaterialAccess, PhaseType, RoofCondition, RoofOrientation, SiteType, SurveyOverrides,
   SurveySections, SurveyVerdict, TariffCategory, TiltType,
@@ -193,7 +193,7 @@ export interface ServerSurvey {
  * did not change.
  */
 export function backendToSections(s: ServerSurvey, engineerName: string, prev?: SurveySections | null, today = ''): { sections: SurveySections; overrides: SurveyOverrides } {
-  const d = s.data ?? {}
+  const d = withoutLegacyFillers(s.data ?? {}) as NonNullable<ServerSurvey['data']>   // an older version's 550 Wp / 4 h defaults load blank
   const d0 = d.section0 ?? {}, d1 = d.section1 ?? {}, d2 = d.section2 ?? {}, d3 = d.section3 ?? {}, d4 = d.section4 ?? {}
   const d5 = d.section5 ?? {}, d6 = d.section6 ?? {}, d7 = d.section7 ?? {}, d8 = d.section8 ?? {}, d9 = d.section9 ?? {}
   const o = s.overrides ?? {}

@@ -7,8 +7,10 @@
 //   person did not touch keeps its stored value exactly (so editing a phone number changes nothing else);
 // - every save is form version 2: the one recommended capacity, the panel count and the monthly savings live in the
 //   overrides (the server copies them into section 6 / section 9);
-// - Shadow observed = NO means the shade % and shade sources do not apply and are not sent.
-import { FORM_VERSION, initialRecommendedKw } from '../../lib/surveyMath.ts'
+// - Shadow observed = NO means the shade % and shade sources do not apply and are not sent;
+// - a survey saved by an older version opens without the old defaults nobody entered (550 Wp panel, the old editor's
+//   4 hours of sunlight): they show blank and are saved blank (surveyMath.ts legacyFillers).
+import { FORM_VERSION, initialRecommendedKw, withoutLegacyFillers, type MathData } from '../../lib/surveyMath.ts'
 import { mergeSurvey, sameValue, SURVEY_LABELS, type MergeConflict } from '../../lib/surveyMerge.ts'
 
 type Kind = 'str' | 'num' | 'int' | 'list' | 'bool' | 'date'
@@ -120,8 +122,15 @@ function toText(v: unknown, kind: Kind): string | boolean {
   return String(v)
 }
 
+/** The survey with a legacy survey's old defaults blanked (see the rules at the top). */
+function withoutOldDefaults(s: SurveyLike): SurveyLike {
+  const data = withoutLegacyFillers(s.data as MathData | null | undefined)
+  return data === s.data ? s : { ...s, data: data as SurveyLike['data'] }
+}
+
 /** The form as it opens for a survey: stored values only, blanks stay blank. */
-export function formFromSurvey(s: SurveyLike): SurveyForm {
+export function formFromSurvey(survey: SurveyLike): SurveyForm {
+  const s = withoutOldDefaults(survey)
   const out: Record<string, string | boolean> = {}
   for (const d of DEFS) out[d.key] = toText(rawOf(s, d.key), d.kind)
   const blank = (k: string) => out[k] === ''
@@ -150,7 +159,8 @@ export function parseValue(text: string | boolean, kind: Kind): unknown {
 const isNo = (v: unknown) => typeof v === 'string' && v.trim().toUpperCase() === 'NO'
 
 /** What Save sends: the stored survey with the form's values written into it. */
-export function buildSurveyPayload(origin: SurveyLike, form: SurveyForm): SurveyPayload {
+export function buildSurveyPayload(stored: SurveyLike, form: SurveyForm): SurveyPayload {
+  const origin = withoutOldDefaults(stored)
   const initial = formFromSurvey(origin) as Record<string, string | boolean>
   const values = form as Record<string, string | boolean>
   const data: Record<string, any> = { ...(origin.data ?? {}) }

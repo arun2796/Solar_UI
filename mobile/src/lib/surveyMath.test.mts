@@ -5,7 +5,8 @@ import { readFileSync, existsSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  arrayKwp, DEFAULT_MATH_SETTINGS, explainEstimate, FORM_VERSION, initialRecommendedKw, mathSettingsFromApi, resolveSurvey, round2, suggestedPanelCount,
+  arrayKwp, DEFAULT_MATH_SETTINGS, explainEstimate, FORM_VERSION, initialRecommendedKw, legacyFillers, mathSettingsFromApi, resolveSurvey, round2, suggestedPanelCount,
+  withoutLegacyFillers,
   type MathData, type MathOverrides,
 } from './surveyMath.ts'
 
@@ -111,13 +112,35 @@ test('savings are never invented without a tariff', () => {
   assert.equal(est.savingsSource, 'estimate')
 })
 
-test('legacy surveys keep the estimate as recommendation and their historical Wp', () => {
+test('legacy surveys keep the estimate as recommendation but never assume 550 Wp', () => {
   const legacy = resolveSurvey({ section2: { units24Months: 73_000 }, section9: { panelWp: 550 } }, null)
   assert.equal(legacy.recommendedSystemSizeKw, 25)
   assert.equal(legacy.recommendationSource, 'estimate')
-  assert.equal(legacy.numberOfPanels, 46)
+  assert.equal(legacy.panelWpUsed, null)
+  assert.equal(legacy.numberOfPanels, null)
+  assert.equal(resolveSurvey({ section2: { units24Months: 73_000 }, section9: { panelWp: 540 } }, null).numberOfPanels, 47)
+  assert.equal(resolveSurvey(v2({ section9: { panelWp: 550 } }), o(25)).panelWpUsed, 550)
   assert.equal(resolveSurvey({ section2: { units24Months: 73_000 }, section6: { feasibilityRecommendedCapacityKw: 30 } }, null).recommendedSystemSizeKw, 30)
   assert.equal(resolveSurvey(v2({ section6: { feasibilityRecommendedCapacityKw: 30 } }), null).recommendedSystemSizeKw, null)
+})
+
+test('SV-0004: old survey with 800 kW / 1,111 panels, the old 550 Wp and the old editor 4 h shows no Wp and no shadow warning', () => {
+  const data = { section2: { units24Months: 390_200 }, section3: { availableAreaSqft: 82_914 }, section4: { shadowObserved: 'NO', totalShadowFreeSunHours: 4 }, section9: { panelWp: 550 } }
+  const r = resolveSurvey(data, o(800, 1111))
+  assert.equal(r.recommendedSystemSizeKw, 800)
+  assert.equal(r.numberOfPanels, 1111)
+  assert.equal(r.panelWpUsed, null)
+  assert.equal(r.actualArrayKwp, null)
+  assert.equal(r.isShadowRisk, false)
+  assert.deepEqual(legacyFillers(data), { panelWp: true, sunHours: true })
+  const clean = withoutLegacyFillers(data)
+  assert.equal(clean.section9?.panelWp, null)
+  assert.equal(clean.section4?.totalShadowFreeSunHours, null)
+  assert.equal(data.section9.panelWp, 550, 'the stored copy is not changed')
+  // windows that add up to 4 are a real measurement; form v2 values are never fillers
+  assert.equal(legacyFillers({ section4: { totalShadowFreeSunHours: 4, sunExposure8To10AmHours: 1, sunExposure10AmTo2PmHours: 2, sunExposure2To5PmHours: 1 } }).sunHours, false)
+  assert.deepEqual(legacyFillers(v2({ section4: { totalShadowFreeSunHours: 4 }, section9: { panelWp: 550 } })), { panelWp: false, sunHours: false })
+  assert.equal(withoutLegacyFillers(v2({ section9: { panelWp: 550 } })).section9?.panelWp, 550)
 })
 
 const shadowCases: [string | null, number | null, number | null, boolean][] = [

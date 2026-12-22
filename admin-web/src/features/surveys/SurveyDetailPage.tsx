@@ -20,7 +20,7 @@ import {
 import { api, errorMessage } from '../../lib/api'
 import { fmtDateTime, saveBlob } from '../../lib/format'
 import { surveyPdfFileName } from '../../lib/pdfFileName'
-import { fmt } from '../../lib/surveyMath'
+import { fmt, legacyFillers, type MathData } from '../../lib/surveyMath'
 import { invalidateSurveyData } from '../../lib/invalidate'
 import type { SurveyCalculations, SurveyStatus, SurveyVerdict } from '../../lib/types'
 import { Badge, Button, Card, ErrorState, Input, Modal, Notice, Select, Skeleton } from '../../components/ui'
@@ -167,6 +167,7 @@ export default function SurveyDetailPage() {
     : calcs.recommendationSource === 'manual' ? 'Entered by the engineer / office'
     : calcs.recommendationSource === 'estimate' ? 'Estimate (older survey)' : null
   const panels = num(calcs.numberOfPanels)
+  const oldDefaults = legacyFillers(s.data as MathData | null)      // values an older version filled in, never entered
   const panelWp = num(calcs.panelWpUsed)
   const panelTech = calcs.panelTechnology || s9.panelTechnology || null
   const actualKwp = num(calcs.actualArrayKwp)
@@ -354,7 +355,12 @@ export default function SurveyDetailPage() {
               {panelTech && <> · {panelTech}</>}
             </div>
           )}
-          {(panels == null || panelWp == null) && panelTech && <div className="mt-1 text-xs text-slate-600">{panelTech}</div>}
+          {panels != null && panelWp == null && (
+            <div className="mt-1 text-xs text-slate-600">
+              {inr(panels)} panels · panel rating (Wp) not chosen{panelTech && <> · {panelTech}</>}
+            </div>
+          )}
+          {panels == null && panelTech && <div className="mt-1 text-xs text-slate-600">{panelTech}</div>}
           {actualKwp != null && (
             <div className="mt-1 text-xs text-slate-500">
               Actual array: {fmt(actualKwp)} kWp
@@ -646,7 +652,7 @@ export default function SurveyDetailPage() {
             </div>
             <div>
               <dt className="text-slate-500">Measured Shadow-free Sunlight</dt>
-              <dd className="font-medium text-slate-900">{s4.totalShadowFreeSunHours != null ? `${s4.totalShadowFreeSunHours} hours/day` : 'Not measured'}</dd>
+              <dd className="font-medium text-slate-900">{s4.totalShadowFreeSunHours != null && !oldDefaults.sunHours ? `${s4.totalShadowFreeSunHours} hours/day` : 'Not measured'}</dd>
             </div>
             <div className="col-span-2">
               <dt className="text-slate-500">Sources of Shadow</dt>
