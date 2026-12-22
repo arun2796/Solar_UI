@@ -4,7 +4,7 @@ import { accessToken, API_URL, logout, refresh, setSession, type AuthResponse } 
 import { queryClient } from './queryClient'
 import { SECTIONS } from './types'
 import { fileNameFromContentDisposition } from './pdfFileName'
-import type { Appointment, AppointmentUpsert, AppUser, Client, ClientUpsert, Company, DashboardSummary, DefectSummaryItem, Engineer, FieldRole, Me, Paged, PermissionMatrix, Report, ReportFields, ReportListItem, ScheduleItem, ShareLink, SurveyComment, SurveyDetail, SurveyListItem, SurveyReassign, SurveyTaskCreate, UserCreate, UserPermissions } from './types'
+import type { Appointment, AppointmentUpsert, AppUser, Client, ClientUpsert, Company, DashboardSummary, DefectSummaryItem, Engineer, FieldRole, Me, Paged, PermissionMatrix, Report, ReportFields, ReportListItem, ScheduleItem, ShareLink, SurveyComment, SurveyDetail, SurveyListItem, SurveyReassign, SurveySummary, SurveyTaskCreate, UserCreate, UserPermissions } from './types'
 
 export { API_URL }
 
@@ -163,6 +163,12 @@ export const api = {
   surveys: {
     list: (p: { search?: string; engineerId?: string; clientId?: string; from?: string; to?: string; status?: string; siteType?: string; verdict?: string; page?: number; pageSize?: number; sort?: string }) =>
       http.get<Paged<SurveyListItem>>('/surveys', { params: q(p) }).then(r => r.data),
+    /** Totals for every survey the filters select (not just one page). */
+    summary: (p: { search?: string; engineerId?: string; clientId?: string; from?: string; to?: string; status?: string; siteType?: string; verdict?: string }) =>
+      http.get<SurveySummary>('/surveys/summary', { params: q(p) }).then(r => r.data),
+    /** CSV of every survey the filters select. */
+    exportCsv: (p: { search?: string; engineerId?: string; clientId?: string; from?: string; to?: string; status?: string; siteType?: string; verdict?: string; sort?: string }) =>
+      http.get('/surveys/export.csv', { params: q(p), responseType: 'blob', timeout: 120_000 }).then(r => r.data as Blob, unblobError),
     get: (id: string) => http.get<SurveyDetail>(`/surveys/${id}`).then(r => r.data),
     createTask: (d: SurveyTaskCreate) => http.post<SurveyDetail>('/surveys/tasks', d).then(r => r.data),
     reassign: (id: string, d: SurveyReassign) => http.post<SurveyDetail>(`/surveys/${id}/reassign`, d).then(r => r.data),

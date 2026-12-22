@@ -4,7 +4,7 @@ import { useRouter } from 'expo-router'
 import { clientsCache, surveyDrafts } from '../../../db'
 import { authStore, currentEngineerName } from '../../../lib/auth'
 import { getCurrentGps } from '../../../lib/photoService'
-import { defaultSurveySections, type SiteType } from '../../../lib/surveyTypes'
+import { defaultSurveySections, localDate, type SiteType } from '../../../lib/surveyTypes'
 import { generateUuid, type Client } from '../../../lib/types'
 import { Button, Card, Field, Input, Screen, Title, Toggle } from '../../../components/ui'
 import { colors, font, space } from '../../../theme'
@@ -20,7 +20,7 @@ export default function NewSurveyScreen({ onCreated }: { onCreated?: (localId: s
 
   const [customerName, setCustomerName] = useState('')
   const [siteAddress, setSiteAddress] = useState('')
-  const [visitDate, setVisitDate] = useState(new Date().toISOString().slice(0, 10))
+  const [visitDate, setVisitDate] = useState(() => localDate())   // the phone's own date (toISOString is UTC: wrong before 05:30 IST)
   const [siteType, setSiteType] = useState<SiteType>('commercial')
   const [gps, setGps] = useState<{ lat: number; lng: number } | null>(null)
   const [fetchingGps, setFetchingGps] = useState(false)

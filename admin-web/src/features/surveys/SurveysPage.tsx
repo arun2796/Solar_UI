@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Download, Plus } from 'lucide-react'
 import { api, errorMessage } from '../../lib/api'
-import { clampPage, fmtDateTime } from '../../lib/format'
+import { clampPage, fmtDate, fmtDateTime, istToday, saveBlob } from '../../lib/format'
 import type { SurveyStatus } from '../../lib/types'
 import { Badge, Button, EmptyState, ErrorState, PageHeader, Pagination, Select, Skeleton, Table } from '../../components/ui'
 import { SearchBox } from '../../components/SearchBox'
@@ -44,42 +44,26 @@ export default function SurveysPage() {
 
   const filtered = !!(g('q') || g('engineer') || g('status') || g('siteType') || g('verdict') || g('from') || g('to'))
 
-  // Calculate quick summary metrics (exclude 'assigned' tasks without survey data)
-  const items = list.data?.items ?? []
-  const totalCount = list.data?.total ?? 0
-  const submittedCount = items.filter(s => s.status !== 'draft' && s.status !== 'assigned').length
-  const wonCount = items.filter(s => s.status === 'won').length
-  const totalKw = items.filter(s => s.status !== 'assigned').reduce((acc, s) => acc + (s.recommendedSystemSizeKw ?? 0), 0)
+  // Totals and the CSV cover every survey the filters select (all pages), from the server.
+  const { page: _page, pageSize: _size, sort: _sort, ...filters } = params
+  const summary = useQuery({ queryKey: ['surveys', 'summary', filters], queryFn: () => api.surveys.summary(filters) })
+  const totalCount = summary.data?.total ?? list.data?.total ?? 0
+  const submittedCount = summary.data?.submittedOrLater
+  const wonCount = summary.data?.won
+  const totalKw = summary.data?.recommendedKw ?? 0
+  const [exporting, setExporting] = useState(false)
+  const [exportError, setExportError] = useState<string | null>(null)
 
-  // Export to CSV function
-  const handleExportCsv = () => {
-    if (!items.length) return
-    // Recommended capacity = what a person entered (blank on the survey -> "Pending"); verdict = only a recorded one.
-    const headers = ['Ref', 'Customer Name', 'Customer Type', 'Site Type', 'Address', 'Assigned To', 'Visit Date', 'Verdict', 'Recommended Capacity (kW)', 'Status', 'Submitted At']
-    const rows = items.map(s => [
-      `"${s.surveyRef || 'DRAFT'}"`,
-      `"${(s.customerName || '').replace(/"/g, '""')}"`,
-      `"${s.customerType || ''}"`,
-      `"${s.siteType}"`,
-      `"${(s.siteAddress || '').replace(/"/g, '""')}"`,
-      `"${s.assignedEngineerName || s.engineerName || ''}"`,
-      `"${s.plannedVisitDate || (s.createdAt ? s.createdAt.slice(0, 10) : '')}"`,
-      `"${s.verdict || ''}"`,
-      s.recommendedSystemSizeKw != null ? s.recommendedSystemSizeKw : '"Pending"',
-      `"${s.status}"`,
-      `"${s.submittedAt ? s.submittedAt.slice(0, 10) : ''}"`,
-    ])
-
-    const csvContent = [headers.join(','), ...rows.map(r => r.join(','))].join('\n')
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' })
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-    link.download = `site_surveys_${new Date().toISOString().slice(0, 10)}.csv`
-    document.body.appendChild(link)
-    link.click()
-    document.body.removeChild(link)
-    URL.revokeObjectURL(url)
+  const handleExportCsv = async () => {
+    setExporting(true)
+    try {
+      setExportError(null)
+      saveBlob(await api.surveys.exportCsv({ ...filters, sort: params.sort }), `site_surveys_${istToday()}.csv`)
+    } catch (err) {
+      setExportError(`Export failed: ${errorMessage(err)}`)
+    } finally {
+      setExporting(false)
+    }
   }
 
   return (
@@ -92,12 +76,14 @@ export default function SurveysPage() {
             <Button onClick={() => setCreateModalOpen(true)}>
               <Plus className="mr-1.5 h-4 w-4" /> New assigned survey
             </Button>
-            <Button variant="secondary" onClick={handleExportCsv} disabled={!items.length}>
+            <Button variant="secondary" onClick={handleExportCsv} disabled={!totalCount} loading={exporting} title="Every survey the filters select, not just this page">
               <Download className="mr-1.5 h-4 w-4" /> Export CSV
             </Button>
           </div>
         }
       />
+
+      {exportError && <p role="alert" className="mb-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{exportError}</p>}
 
       {/* Metrics Cards */}
       <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -107,15 +93,15 @@ export default function SurveysPage() {
         </div>
         <div className="rounded-xl bg-white shadow-card ring-1 ring-slate-900/6 p-4">
           <div className="text-[13px] font-medium text-slate-500">Submitted / Reviewed</div>
-          <div className="mt-1 text-2xl font-bold text-sky-700">{submittedCount}</div>
+          <div className="mt-1 text-2xl font-bold text-sky-700">{submittedCount ?? '—'}</div>
         </div>
         <div className="rounded-xl bg-white shadow-card ring-1 ring-slate-900/6 p-4">
           <div className="text-[13px] font-medium text-slate-500">Won Proposals</div>
-          <div className="mt-1 text-2xl font-bold text-emerald-700">{wonCount}</div>
+          <div className="mt-1 text-2xl font-bold text-emerald-700">{wonCount ?? '—'}</div>
         </div>
         <div className="rounded-xl bg-white shadow-card ring-1 ring-slate-900/6 p-4">
           <div className="text-[13px] font-medium text-slate-500">Surveyed Capacity</div>
-          <div className="mt-1 text-2xl font-bold text-amber-700">{totalKw > 0 ? `${totalKw.toFixed(1)} kW` : '—'}</div>
+          <div className="mt-1 text-2xl font-bold text-amber-700">{totalKw > 0 ? `${totalKw.toLocaleString('en-IN', { maximumFractionDigits: 1 })} kW` : '—'}</div>
         </div>
       </div>
 
@@ -219,8 +205,8 @@ export default function SurveysPage() {
                 cell: s => (
                   <div>
                     <span className="font-medium text-slate-900">{s.assignedEngineerName || s.engineerName}</span>
-                    {s.plannedVisitDate && (
-                      <span className="block text-xs text-slate-500">Visit: {s.plannedVisitDate}</span>
+                    {(s.visitDate ?? s.plannedVisitDate) && (
+                      <span className="block text-xs text-slate-500">Visit: {fmtDate(s.visitDate ?? s.plannedVisitDate)}</span>
                     )}
                   </div>
                 ),

@@ -9,6 +9,8 @@ const pad = (n: number) => String(n).padStart(2, '0')
 /** "YYYY-MM-DD" for the LOCAL calendar day (toISOString() would give the UTC day — wrong before 05:30 IST). */
 export const localIso = (d: Date = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
 export const today = () => localIso()
+/** Today's business date in India (IST), whatever the computer's own time zone: yyyy-mm-dd. */
+export const istToday = (now: Date = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(now)
 /** Local calendar day `days` from today (negative for the past). */
 export const addDaysIso = (days: number, from: Date = new Date()) => localIso(new Date(from.getFullYear(), from.getMonth(), from.getDate() + days))
 export const monthStartIso = (d: Date = new Date()) => localIso(new Date(d.getFullYear(), d.getMonth(), 1))
