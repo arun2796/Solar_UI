@@ -179,8 +179,16 @@ async function handleError(d: Draft, e: unknown) {
     if (current && current.status !== 'draft') { await finalElsewhere(fresh, current); return }
     await drafts.patch(d.localId, { syncState: 'conflict', submitRequested: 0, conflictJson: current ? JSON.stringify(current) : null, lastError: 'Changed on another device or by an admin — choose which version to keep' })
   } else if (status === 423) {
+    // Final on the server. Whose submit it was is only known from the server's copy: until it can be read, the report waits
+    // for confirmation (kept, retried with backoff) — never shown as sent, never dropped.
     try { await finalElsewhere(fresh, await api.reports.get(fresh.serverId!)) }
-    catch { await drafts.patch(d.localId, { syncState: fresh.submitRequested ? 'submitted' : 'elsewhere', submitRequested: 0, lastError: fresh.submitRequested ? null : 'Already submitted on the server' }) }
+    catch {
+      const attempts = fresh.attempts + 1
+      await drafts.patch(d.localId, {
+        syncState: fresh.submitRequested ? 'submitting' : 'local', attempts, nextAttemptAt: new Date(Date.now() + backoff(attempts)).toISOString(),
+        lastError: 'Awaiting confirmation: the server says this report is already final. Checking whether it was sent from this phone — your copy is kept.',
+      })
+    }
   } else if (status === 400) {
     // Server validation: the draft stays editable; the message lists the fields by name. Editing clears 'failed'.
     await drafts.patch(d.localId, { syncState: fresh.submitRequested ? 'local' : 'failed', submitRequested: 0, attempts: 0, nextAttemptAt: null, lastError: errorMessage(e) })
