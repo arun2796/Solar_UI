@@ -3,6 +3,7 @@ import { FlatList, Pressable, Text, View } from 'react-native'
 import { useFocusEffect, useRouter } from 'expo-router'
 import { api } from '../../../lib/api'
 import { clientsCache } from '../../../db'
+import { currentUserId } from '../../../lib/auth'
 import type { Client } from '../../../lib/types'
 import { fmtDate } from '../../../lib/types'
 import { Empty, Input, Screen } from '../../../components/ui'
@@ -11,8 +12,8 @@ import { colors, font, space } from '../../../theme'
 export default function ClientSearch() {
   const router = useRouter()
   const [all, setAll] = useState<Client[]>([]); const [q, setQ] = useState(''); const [source, setSource] = useState<'server' | 'cache'>('cache')
-  useFocusEffect(useCallback(() => { clientsCache.all().then(setAll) }, []))
-  useEffect(() => { api.allClients().then(list => { setAll(list); setSource('server'); void clientsCache.replaceAll(list) }).catch(() => setSource('cache')) }, [])
+  useFocusEffect(useCallback(() => { clientsCache.all(currentUserId()).then(setAll) }, []))
+  useEffect(() => { api.allClients().then(list => { setAll(list); setSource('server'); void clientsCache.replaceAll(currentUserId(), list) }).catch(() => setSource('cache')) }, [])
   const term = q.trim().toLowerCase()
   const list = all.filter(c => c.isActive !== false && (!term || c.name.toLowerCase().includes(term) || (c.siteLocation ?? '').toLowerCase().includes(term) || (c.contactPerson ?? '').toLowerCase().includes(term)))
   return <Screen scroll={false}>

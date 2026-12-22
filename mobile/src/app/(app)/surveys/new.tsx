@@ -27,14 +27,8 @@ export default function NewSurveyScreen({ onCreated }: { onCreated?: (localId: s
   const [saving, setSaving] = useState(false)
 
   useEffect(() => {
-    void clientsCache.all().then(list => {
-      setClients(list)
-      if (list.length > 0 && !selectedClient) {
-        setSelectedClient(list[0])
-        setCustomerName(list[0].name)
-        setSiteAddress(list[0].address || list[0].siteLocation || '')
-      }
-    })
+    // this account's clients; none is picked until the engineer taps one (no invented customer)
+    void clientsCache.all(user.userId ?? null).then(setClients)
     // Auto-capture GPS on start
     void handleCaptureGps()
   }, [])

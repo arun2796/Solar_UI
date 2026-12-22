@@ -13,7 +13,7 @@ export default function ClientDetails() {
   const [c, setC] = useState<Client | null>(null)
   const [blocked, setBlocked] = useState<string | null>(null)   // set when today's visit is assigned to another engineer
   useEffect(() => {
-    clientsCache.get(id).then(x => x && setC(x)); api.client(id).then(x => { setC(x); void clientsCache.put([x]) }).catch(() => {})
+    clientsCache.get(currentUserId(), id).then(x => x && setC(x)); api.client(id).then(x => { setC(x); void clientsCache.put(currentUserId(), [x]) }).catch(() => {})
     // Offline the check is skipped: the server refuses the draft on sync and Drafts shows the same message.
     api.assignmentCheck(id).then(r => setBlocked(r.canStart ? null : r.message ?? 'This visit is assigned to another engineer.')).catch(() => {})
   }, [id])

@@ -79,10 +79,13 @@ export async function runSync(opts: { manual?: boolean } = {}): Promise<void> {
 async function refreshClients(force: boolean) {
   if (!hasPermission(authStore.get().user, PERM.clientsView)) return
   try {
-    const last = Number(await meta.get('clientsCachedAt') ?? 0)
+    const owner = currentUserId()
+    if (!owner) return
+    const key = `clientsCachedAt:${owner}`
+    const last = Number(await meta.get(key) ?? 0)
     if (!force && Date.now() - last < CLIENTS_REFRESH_MS) return
-    await clientsCache.replaceAll(await api.allClients())
-    await meta.set('clientsCachedAt', String(Date.now()))
+    await clientsCache.replaceAll(owner, await api.allClients())
+    await meta.set(key, String(Date.now()))
   } catch { /* offline: the cached list stays */ }
 }
 
