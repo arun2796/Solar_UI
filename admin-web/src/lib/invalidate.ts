@@ -17,3 +17,9 @@ export function invalidateReportData(qc: QueryClient, reportId: string, clientId
   for (const key of ['reports', 'defects', 'pdf']) void qc.invalidateQueries({ queryKey: [key] })
   invalidateClientData(qc, clientId)
 }
+
+/** A survey edit or reassignment changes its detail, the survey list (capacity, verdict, engineer) and the audit trail. */
+export function invalidateSurveyData(qc: QueryClient, surveyId?: string) {
+  if (surveyId) void qc.invalidateQueries({ queryKey: ['survey', surveyId] })
+  for (const key of ['surveys', 'audit']) void qc.invalidateQueries({ queryKey: [key] })
+}

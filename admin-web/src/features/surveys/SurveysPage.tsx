@@ -54,17 +54,18 @@ export default function SurveysPage() {
   // Export to CSV function
   const handleExportCsv = () => {
     if (!items.length) return
+    // Recommended capacity = what a person entered (blank on the survey -> "Pending"); verdict = only a recorded one.
     const headers = ['Ref', 'Customer Name', 'Customer Type', 'Site Type', 'Address', 'Assigned To', 'Visit Date', 'Verdict', 'Recommended Capacity (kW)', 'Status', 'Submitted At']
     const rows = items.map(s => [
       `"${s.surveyRef || 'DRAFT'}"`,
       `"${(s.customerName || '').replace(/"/g, '""')}"`,
-      `"${s.customerType || 'Commercial'}"`,
+      `"${s.customerType || ''}"`,
       `"${s.siteType}"`,
       `"${(s.siteAddress || '').replace(/"/g, '""')}"`,
       `"${s.assignedEngineerName || s.engineerName || ''}"`,
       `"${s.plannedVisitDate || (s.createdAt ? s.createdAt.slice(0, 10) : '')}"`,
       `"${s.verdict || ''}"`,
-      s.recommendedSystemSizeKw ?? 0,
+      s.recommendedSystemSizeKw != null ? s.recommendedSystemSizeKw : '"Pending"',
       `"${s.status}"`,
       `"${s.submittedAt ? s.submittedAt.slice(0, 10) : ''}"`,
     ])
@@ -227,10 +228,10 @@ export default function SurveysPage() {
               {
                 h: 'Capacity',
                 cell: s =>
-                  s.recommendedSystemSizeKw ? (
+                  s.recommendedSystemSizeKw != null ? (
                     <span className="font-semibold text-slate-900">{s.recommendedSystemSizeKw} kW</span>
                   ) : (
-                    '—'
+                    <span className="text-slate-400">Pending</span>
                   ),
                 className: 'text-right',
               },

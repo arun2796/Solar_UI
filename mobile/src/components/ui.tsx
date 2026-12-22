@@ -124,6 +124,7 @@ export function StateBadge({ state }: { state?: string | null }) {
     failed: ['Sync failed', colors.defectSoft, colors.defect],
     conflict: ['Conflict', colors.defectSoft, colors.defect],
     elsewhere: ['Submitted elsewhere', colors.infoSoft, colors.info],
+    reassigned: ['Reassigned · kept on phone', colors.defectSoft, colors.defect],
     completed: ['Completed', colors.goodSoft, colors.good],
     in_review: ['In review', colors.infoSoft, colors.info],
     draft: ['Draft', colors.warnSoft, colors.warn],

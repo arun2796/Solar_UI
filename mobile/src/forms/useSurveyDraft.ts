@@ -2,8 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { AppState } from 'react-native'
 import { useFocusEffect } from 'expo-router'
 import { surveyDrafts } from '../db'
-import { calculateSurvey } from '../lib/surveyCalculator'
-import { currentSurveySettings } from '../lib/surveySettings'
+import { currentUserId } from '../lib/auth'
+import { calculateSections } from '../lib/surveyMapping'
+import { currentMathSettings } from '../lib/surveySettings'
 import type {
   SurveyCalculations,
   SurveyDraft,
@@ -50,10 +51,13 @@ export function useSurveyDraft(localId?: string | string[]) {
       return
     }
 
+    const owner = currentUserId()
     let d = await surveyDrafts.get(id)
     if (!d) {
-      d = await surveyDrafts.findByServerId(id)
+      d = await surveyDrafts.findByServerId(id, owner)
     }
+    // Another account's work on this phone is never opened (it stays under that account).
+    if (d && d.ownerUserId && owner && d.ownerUserId !== owner) d = null
     if (!d) {
       setDraft(null)
       setLoading(false)
@@ -118,7 +122,8 @@ export function useSurveyDraft(localId?: string | string[]) {
     return () => clearInterval(interval)
   }, [flush])
 
-  const locked = draft?.syncState === 'submitted' || draft?.syncState === 'submitting'
+  // submitted / submitting are final; reassigned = the server refused this account: kept read-only on the phone
+  const locked = draft?.syncState === 'submitted' || draft?.syncState === 'submitting' || draft?.syncState === 'reassigned'
 
   const updateSurvey = useCallback(
     (
@@ -127,29 +132,10 @@ export function useSurveyDraft(localId?: string | string[]) {
     ) => {
       if (locked) return
 
-      const ovr = newOverrides !== undefined ? newOverrides : (draft?.overrides ?? null)
-      const calcs = calculateSurvey(
-        newSections.section2,
-        newSections.section3,
-        newSections.section4,
-        newSections.section5,
-        ovr,
-        currentSurveySettings()
-      )
-
-      // Also sync Section 9 auto-calculated values
-      const mergedSections: SurveySections = {
-        ...newSections,
-        section9: {
-          ...newSections.section9,
-          systemSizeKw: calcs.recommendedSystemSizeKw,
-          numberOfPanels: calcs.numberOfPanels,
-          areaRequiredSqft: calcs.areaRequiredSqft,
-          monthlyGenerationUnits: calcs.unitsGeneratedPerMonth,
-          monthlySavingsRs: calcs.monthlySavingsRs,
-          annualSavingsRs: calcs.annualSavingsRs,
-        },
-      }
+      const ovr = newOverrides !== undefined ? newOverrides : (pendingOverrides.current ?? draft?.overrides ?? null)
+      // The numbers are shown, never written into the answers: a recommendation is only what the engineer entered.
+      const calcs = calculateSections(newSections, ovr, currentMathSettings())
+      const mergedSections = newSections
 
       pendingSections.current = mergedSections
       pendingOverrides.current = ovr
@@ -190,7 +176,11 @@ export function useSurveyDraft(localId?: string | string[]) {
       if (!draft) return
       const currentOverrides = pendingOverrides.current ?? draft.overrides
       const newOverrides: SurveyOverrides = { ...currentOverrides, ...patch }
-      const currentSections = pendingSections.current ?? draft.sections
+      let currentSections = pendingSections.current ?? draft.sections
+      if ('capacityKw' in patch) {
+        // one Recommended capacity: section 6 (older app versions) mirrors it, so it can also be cleared to Pending
+        currentSections = { ...currentSections, section6: { ...currentSections.section6, recommendedCapacityKw: patch.capacityKw ?? null } }
+      }
       updateSurvey(currentSections, newOverrides)
     },
     [draft, updateSurvey]

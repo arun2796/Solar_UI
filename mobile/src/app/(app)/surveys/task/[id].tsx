@@ -14,14 +14,8 @@ import { useQuery } from '@tanstack/react-query'
 import { api } from '../../../../lib/api'
 import { assignedTasksCache, surveyDrafts } from '../../../../db'
 import { authStore, currentEngineerName } from '../../../../lib/auth'
-import { getCurrentGps } from '../../../../lib/photoService'
-import {
-  defaultSurveySections,
-  type AssignedSurveyTask,
-  type CustomerType,
-  type SiteType,
-} from '../../../../lib/surveyTypes'
-import { generateUuid } from '../../../../lib/types'
+import type { AssignedSurveyTask } from '../../../../lib/surveyTypes'
+import { openServerSurvey, SurveyOpenError } from '../../../../sync/surveyWork'
 import { Button, Card, Empty, Screen, StateBadge, Title } from '../../../../components/ui'
 import { colors, font, space, touch } from '../../../../theme'
 
@@ -31,6 +25,7 @@ export default function AssignedTaskDetailScreen() {
   const taskId = Array.isArray(params.id) ? params.id[0] : params.id || ''
 
   const user = authStore.get()
+  const owner = user.userId ?? ''
   const engineerName = currentEngineerName()
 
   const [starting, setStarting] = useState(false)
@@ -44,13 +39,13 @@ export default function AssignedTaskDetailScreen() {
       try {
         const remote = await api.surveys.get(taskId)
         if (remote) {
-          await assignedTasksCache.put([remote])
+          await assignedTasksCache.put(owner, [remote])
           return remote as AssignedSurveyTask
         }
       } catch {
         // offline or remote error, fallback to cache
       }
-      const local = await assignedTasksCache.get(taskId)
+      const local = await assignedTasksCache.get(owner, taskId)
       if (local) return local
       throw new Error('Assigned task details could not be loaded.')
     },
@@ -59,10 +54,10 @@ export default function AssignedTaskDetailScreen() {
 
   // 2. Load cached task immediately
   useEffect(() => {
-    void assignedTasksCache.get(taskId).then(t => {
+    void assignedTasksCache.get(owner, taskId).then(t => {
       if (t) setCachedTask(t)
     })
-  }, [taskId])
+  }, [taskId, owner])
 
   // 3. Check if local draft already exists for this task
   useEffect(() => {
@@ -121,89 +116,20 @@ export default function AssignedTaskDetailScreen() {
     })
   }
 
+  /**
+   * Start an assigned task or continue a draft (also one reassigned from another engineer or started on another phone):
+   * the full server record is loaded into this account's copy on the phone. Never a blank form over saved answers,
+   * never a second copy of the same survey.
+   */
   const handleStartSurvey = async () => {
     if (!task) return
-
-    // If draft already exists locally, directly resume it
-    if (existingDraftLocalId) {
-      router.push(`/(app)/surveys/${existingDraftLocalId}`)
-      return
-    }
-
     setStarting(true)
     try {
-      // 1. Double check again if draft was created in parallel
-      const alreadyDraft = await surveyDrafts.findByServerId(task.id, user.userId)
-      if (alreadyDraft) {
-        setExistingDraftLocalId(alreadyDraft.localId)
-        router.push(`/(app)/surveys/${alreadyDraft.localId}`)
-        return
-      }
-
-      // 2. Notify backend to transition status to 'draft' (safe to repeat; returns 200 with SurveyDto)
-      let serverSurvey = task
-      try {
-        serverSurvey = await api.surveys.start(task.id)
-      } catch (err: any) {
-        // If offline or network glitch, still allow engineer to proceed locally
-        console.warn('Backend start endpoint call failed, proceeding offline', err)
-      }
-
-      // 3. Pre-fill survey form fields
-      const isCommercial = task.customerType === 'Commercial'
-      const customerDisplayName = isCommercial
-        ? (task.companyName || task.contactPerson || 'Commercial Client')
-        : (task.contactPerson || task.companyName || 'Residential Client')
-
-      // Customer type mapping: Individual -> Residential, Commercial -> Commercial
-      const mappedCustomerType: CustomerType = isCommercial ? 'Commercial' : 'Residential'
-
-      // Check current GPS (attempt capture without blocking indefinitely)
-      let capturedGps = null
-      try {
-        capturedGps = await getCurrentGps()
-      } catch {
-        // GPS permission / timeout fallback
-      }
-
-      const sections = defaultSurveySections(engineerName)
-
-      // Section 0
-      sections.section0.customerName = customerDisplayName
-      sections.section0.siteAddress = task.siteAddress || ''
-      sections.section0.visitDate = task.plannedVisitDate || new Date().toISOString().slice(0, 10)
-      sections.section0.siteType = (task.siteType as SiteType) || 'commercial'
-      sections.section0.gpsLat = capturedGps?.lat ?? task.gpsLatitude ?? null
-      sections.section0.gpsLng = capturedGps?.lng ?? task.gpsLongitude ?? null
-      sections.section0.engineerName = engineerName
-
-      // Section 1
-      sections.section1.contactPerson = task.contactPerson || ''
-      sections.section1.contactPhone = task.contactPhone || ''
-      sections.section1.customerType = mappedCustomerType
-
-      const localId = generateUuid()
-      const surveyVersion = (serverSurvey as any)?.version || (task as any)?.version || 1
-
-      await surveyDrafts.create({
-        localId,
-        ownerUserId: user.userId,
-        serverId: task.id,
-        surveyNumber: task.surveyRef,
-        version: surveyVersion,
-        customerName: customerDisplayName,
-        siteAddress: task.siteAddress || '',
-        sections,
-      })
-
-      // Update cached task status locally
-      const updatedTask: AssignedSurveyTask = { ...task, status: 'draft' }
-      await assignedTasksCache.put([updatedTask])
-
-      // Navigate to the survey form screen
+      const localId = await openServerSurvey(task.id)
+      setExistingDraftLocalId(localId)
       router.replace(`/(app)/surveys/${localId}`)
     } catch (err: any) {
-      Alert.alert('Error', err.message || 'Could not start survey form.')
+      Alert.alert(err instanceof SurveyOpenError ? 'Cannot open this survey' : 'Error', err?.message || 'Could not open the survey.')
     } finally {
       setStarting(false)
     }
@@ -247,9 +173,9 @@ export default function AssignedTaskDetailScreen() {
               variant="secondary"
               onPress={() => router.push(`/(app)/surveys/${existingDraftLocalId || task.id}`)}
             />
-          ) : hasLocalDraft ? (
+          ) : hasLocalDraft || task.status === 'draft' ? (
             <Button
-              title="Continue Survey Form →"
+              title="Continue survey →"
               onPress={handleStartSurvey}
               loading={starting}
             />
@@ -432,7 +358,7 @@ export default function AssignedTaskDetailScreen() {
             Draft in progress on this device
           </Text>
           <Text style={{ fontSize: 13, color: colors.warn, marginTop: 2 }}>
-            You have already started this survey. Tap "Continue Survey Form" below to resume where you left off.
+            You have already started this survey. Tap Continue survey below to resume where you left off.
           </Text>
         </View>
       )}

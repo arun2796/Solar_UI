@@ -35,6 +35,60 @@ export type SurveyListItem = {
   cityArea?: string | null
   googleMapsUrl?: string | null
   assignmentNotes?: string | null
+  /** Concurrency version (send it back on reassign). */
+  version?: number
+  assignedAt?: string | null
+}
+
+/** The calculator's assumptions behind the numbers (settings at the time of the last save). */
+export type SurveyAssumptions = {
+  generationPerKwPerDay: number; areaPerKwSqft: number; daysIn24Months: number; daysInMonth: number
+  shadeWarningPercent: number; minShadowFreeSunHours: number
+}
+
+/**
+ * Stored calculations (API SurveyCalculationsResult). Every number may be null = unknown / "Pending", never a default.
+ * Surveys saved by older versions lack the newer fields.
+ */
+export type SurveyCalculations = {
+  avgDailyUnits?: number | null
+  capacityByConsumptionKw?: number | null
+  grossAreaSqft?: number | null
+  totalObstructionAreaSqft?: number | null
+  netFreeAreaSqft?: number | null
+  capacityByRoofKw?: number | null
+  recommendedSystemSizeKw?: number | null
+  numberOfPanels?: number | null
+  panelWpUsed?: number | null
+  unitsGeneratedPerMonth?: number | null
+  monthlySavingsRs?: number | null
+  annualSavingsRs?: number | null
+  totalCableLengthM?: number | null
+  isRoofShortfall?: boolean
+  isShadowRisk?: boolean
+  /** The calculator's suggestion only; the recorded verdict is SurveyDetail.verdict (what a person chose). */
+  suggestedVerdict?: SurveyVerdict | null
+  estimatedSystemSizeKw?: number | null
+  estimateBasis?: 'consumption' | 'roof' | 'lower_of_both' | null
+  recommendationSource?: 'manual' | 'estimate' | 'pending' | null
+  suggestedNumberOfPanels?: number | null
+  panelCountSource?: 'manual' | 'suggested' | null
+  panelTechnology?: string | null
+  actualArrayKwp?: number | null
+  arrayDifferenceKw?: number | null
+  savingsSource?: 'manual' | 'estimate' | null
+  tariffRateUsed?: number | null
+  roofWarnings?: string[] | null
+  shadowWarnings?: string[] | null
+  assumptions?: SurveyAssumptions | null
+}
+
+/** Form version 2: the one recommended capacity, the panel count and the monthly savings (all optional). */
+export type SurveyOverrides = {
+  overrideSystemSizeKw?: number | null
+  overrideNumberOfPanels?: number | null
+  overrideMonthlySavingsRs?: number | null
+  overrideReason?: string | null
 }
 
 export type SurveyPhoto = {
@@ -66,8 +120,8 @@ export type SurveyDetail = {
   status: SurveyStatus
   verdict?: SurveyVerdict | null
   data: any
-  calculations?: any
-  overrides?: any
+  calculations?: SurveyCalculations | null
+  overrides?: SurveyOverrides | null
   engineerSignaturePath?: string | null
   customerSignaturePath?: string | null
   customerRepName?: string | null
@@ -122,6 +176,8 @@ export type SurveyTaskCreate = {
 export type SurveyReassign = {
   engineerId: string
   reason?: string | null
+  /** The version the office saw; a newer one on the server is refused with 409. */
+  version?: number
 }
 
 export type AmcStatus = 'FREE_YEAR1' | 'AMC' | 'EXPIRED' | 'NONE'

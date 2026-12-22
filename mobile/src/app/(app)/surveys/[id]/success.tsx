@@ -6,6 +6,10 @@ import { surveyDrafts } from '../../../../db'
 import type { SurveyDraft } from '../../../../lib/surveyTypes'
 import { api } from '../../../../lib/api'
 import { syncStore } from '../../../../lib/store'
+import { surveyPdfFileName } from '../../../../lib/pdfFileName'
+import { calculateSections, recommendedKwOf } from '../../../../lib/surveyMapping'
+import { fmt } from '../../../../lib/surveyMath'
+import { currentMathSettings } from '../../../../lib/surveySettings'
 import { Button, Card, Loading, NotFound, Screen } from '../../../../components/ui'
 import { colors, font, space } from '../../../../theme'
 
@@ -52,9 +56,15 @@ export default function SurveySuccess() {
   const sent = draft.syncState === 'submitted'
   const surveyNum = draft.surveyNumber || 'No number yet'
   const customerName = draft.customerName || draft.sections?.section0?.customerName || 'Customer'
-  const recommendedKw = draft.calculations?.recommendedSystemSizeKw ?? draft.sections?.section9?.systemSizeKw ?? 0
-  const annualSavings = draft.calculations?.annualSavingsRs ?? draft.sections?.section9?.annualSavingsRs ?? 0
-  const verdict = draft.sections?.section9?.verdict ?? 'FEASIBLE'
+  // Only what was entered: a blank recommendation is "Pending"; no verdict or savings are made up.
+  const calc = draft.sections ? calculateSections(draft.sections, draft.overrides, currentMathSettings()) : null
+  const kw = recommendedKwOf(draft.sections, draft.overrides)
+  const recommendedText = kw != null ? `${fmt(kw)} kW` : 'Pending'
+  const showSavings = calc?.annualSavingsRs != null && (calc.savingsSource === 'manual' || draft.sections?.section9?.includeFinancials === true)
+  const annualSavings = showSavings ? calc!.annualSavingsRs! : null
+  const verdict = draft.sections?.section9?.verdict ?? null
+  const waiting = draft.syncState === 'submitting'
+  const notFinished = !sent && !waiting
   const customerPhone = draft.sections?.section1?.contactPhone?.replace(/\D/g, '')
 
   const handleSharePdf = async () => {
@@ -69,7 +79,7 @@ export default function SurveySuccess() {
         setMsg('Sharing is not supported on this device.')
         return
       }
-      const file = await api.surveys.downloadPdf(draft.serverId, `${surveyNum}_Survey_Report.pdf`)
+      const file = await api.surveys.downloadPdf(draft.serverId, surveyPdfFileName(draft.surveyNumber, draft.serverId))
       await Sharing.shareAsync(file.uri, {
         mimeType: 'application/pdf',
         dialogTitle: `Share Site Survey Report ${surveyNum}`,
@@ -99,7 +109,12 @@ export default function SurveySuccess() {
     const phone = customerPhone ? (customerPhone.startsWith('91') ? customerPhone : `91${customerPhone}`) : ''
     const linkText = shareUrl ? `\n\n📄 View / Download your official Survey PDF Report:\n${shareUrl}` : ''
     const text = encodeURIComponent(
-      `Hello ${draft.sections?.section1?.contactPerson || customerName},\n\nThank you for choosing Shree Abhi Electricals & Engineering Pvt. Ltd. Your rooftop solar site survey (${surveyNum}) has been completed.\n\nRecommended System Size: ${recommendedKw} kW\nEstimated Annual Savings: ₹${annualSavings.toLocaleString('en-IN')}\nInstallation Verdict: ${verdict}${linkText}\n\nOur engineering team will share the complete feasibility proposal shortly.`
+      [`Hello ${draft.sections?.section1?.contactPerson || customerName},`, '',
+        `Thank you for choosing Shree Abhi Electricals & Engineering Pvt. Ltd. Your rooftop solar site survey (${surveyNum}) has been completed.`, '',
+        `Recommended capacity: ${recommendedText}`,
+        ...(annualSavings != null ? [`Savings (${calc?.savingsSource === 'manual' ? 'as discussed' : 'estimate'}): ₹${Math.round(annualSavings).toLocaleString('en-IN')} a year`] : []),
+        ...(verdict ? [`Verdict: ${verdict.replace('_', ' ').toLowerCase()}`] : []),
+      ].join('\n') + `${linkText}\n\nOur engineering team will share the complete proposal shortly.`
     )
     const url = phone ? `https://wa.me/${phone}?text=${text}` : `whatsapp://send?text=${text}`
     void Linking.openURL(url).catch(() => {
@@ -168,7 +183,7 @@ export default function SurveySuccess() {
             marginTop: space.md,
           }}
         >
-          Site Survey Submitted!
+          {sent ? 'Site survey submitted' : waiting ? 'Finishing… waiting for the server' : 'Not finished yet'}
         </Text>
         <Text
           style={{
@@ -206,46 +221,34 @@ export default function SurveySuccess() {
               borderBottomColor: '#E2E8F0',
             }}
           >
-            <Text style={{ color: colors.muted, fontSize: font.small }}>Recommended Size</Text>
+            <Text style={{ color: colors.muted, fontSize: font.small }}>Recommended capacity</Text>
             <Text style={{ fontSize: font.base, fontWeight: '800', color: colors.primaryDark }}>
-              {recommendedKw} kW
+              {recommendedText}
             </Text>
           </View>
 
-          <View
-            style={{
-              flexDirection: 'row',
-              justifyContent: 'space-between',
-              paddingVertical: 6,
-              borderBottomWidth: 1,
-              borderBottomColor: '#E2E8F0',
-            }}
-          >
-            <Text style={{ color: colors.muted, fontSize: font.small }}>Est. Annual Savings</Text>
-            <Text style={{ fontSize: font.base, fontWeight: '800', color: colors.good }}>
-              ₹{annualSavings.toLocaleString('en-IN')}
-            </Text>
-          </View>
-
-          <View
-            style={{
-              flexDirection: 'row',
-              justifyContent: 'space-between',
-              paddingVertical: 6,
-            }}
-          >
-            <Text style={{ color: colors.muted, fontSize: font.small }}>Installation Verdict</Text>
-            <Text
-              style={{
-                fontSize: font.base,
-                fontWeight: '800',
-                color: verdict === 'FEASIBLE' ? colors.good : verdict === 'CONDITIONAL' ? colors.warn : colors.danger,
-              }}
-            >
-              {verdict}
-            </Text>
-          </View>
+          {annualSavings != null && (
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: '#E2E8F0' }}>
+              <Text style={{ color: colors.muted, fontSize: font.small }}>Annual savings{calc?.savingsSource === 'estimate' ? ' (estimate)' : ''}</Text>
+              <Text style={{ fontSize: font.base, fontWeight: '800', color: colors.good }}>₹{Math.round(annualSavings).toLocaleString('en-IN')}</Text>
+            </View>
+          )}
+          {verdict && (
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 6 }}>
+              <Text style={{ color: colors.muted, fontSize: font.small }}>Verdict</Text>
+              <Text style={{ fontSize: font.base, fontWeight: '800', color: verdict === 'FEASIBLE' ? colors.good : verdict === 'CONDITIONAL' ? colors.warn : colors.danger }}>
+                {verdict.replace('_', ' ')}
+              </Text>
+            </View>
+          )}
         </Card>
+
+        {notFinished && draft.lastError && (
+          <View style={{ marginTop: space.md, width: '100%', gap: space.sm }}>
+            <Text style={{ color: colors.danger, fontWeight: '700', textAlign: 'center' }}>{draft.lastError}</Text>
+            {draft.syncState !== 'reassigned' && <Button title="Back to the survey" variant="secondary" onPress={() => router.replace(`/(app)/surveys/${draft.localId}`)} />}
+          </View>
+        )}
 
         {msg && (
           <Text
@@ -270,8 +273,10 @@ export default function SurveySuccess() {
           }}
         >
           {sent
-            ? 'This survey is locked for editing. The office has received the report for proposal review.'
-            : 'This survey is locked for editing and saved on this phone. It is sent automatically as soon as there is a connection; the survey number appears here then.'}
+            ? 'The server confirmed this survey as final. It is locked for editing; the office has the report.'
+            : waiting
+              ? 'Saved on this phone and locked. It is final only when the server confirms it; this happens automatically when there is a connection.'
+              : 'The server has not accepted this survey as final. Your work is kept on this phone.'}
         </Text>
       </View>
     </Screen>

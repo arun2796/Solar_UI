@@ -20,7 +20,7 @@ const SECTIONS: { id: SectionId; group: string; label: string; desc: string; ico
   { id: 'roles', group: 'Account', label: 'Roles & permissions', desc: 'What engineers and site engineers may do', icon: ShieldCheck },
   { id: 'calculations', group: 'Site survey', label: 'Calculations', desc: 'Constants for system sizing', icon: Calculator },
   { id: 'tariffs', group: 'Site survey', label: 'Tariffs', desc: '₹ per unit by tariff category', icon: IndianRupee },
-  { id: 'photos', group: 'Site survey', label: 'Mandatory photos', desc: 'Required before Submit', icon: Camera },
+  { id: 'photos', group: 'Site survey', label: 'Suggested photos', desc: 'Checklist only — never required to finish a survey', icon: Camera },
 ]
 
 export default function SettingsPage() {
@@ -52,11 +52,23 @@ export default function SettingsPage() {
         {current.id === 'account' && <AccountSection />}
         {current.id === 'roles' && <RolesSection />}
         {current.id === 'calculations' && <SurveyKeysSection keys={SURVEY_CONSTANTS.map(c => c.key)} title="Survey calculations"
-          desc="The mobile app and the server size every system with these values. Changes apply to calculations made after saving.">
-          {(form, set) => <div className="grid max-w-5xl gap-x-5 gap-y-5 sm:grid-cols-2 xl:grid-cols-3">
-            {SURVEY_CONSTANTS.map(c => <Field key={c.key} label={c.label} hint={c.hint}>
-              <Input type="number" inputMode="decimal" step="any" min="0" value={form[c.key] ?? ''} onChange={e => set(c.key, e.target.value)} required />
-            </Field>)}
+          desc="The mobile app and the server use these values for the capacity and savings estimates. A recommendation entered by a person is never changed by them. Changes apply to calculations made after saving.">
+          {(form, set) => <div className="space-y-6">
+            <div className="grid max-w-5xl gap-x-5 gap-y-5 sm:grid-cols-2 xl:grid-cols-3">
+              {SURVEY_CONSTANTS.filter(c => !c.legacy).map(c => <Field key={c.key} label={c.label} hint={c.hint}>
+                <Input type="number" inputMode="decimal" step="any" min="0" value={form[c.key] ?? ''} onChange={e => set(c.key, e.target.value)} required />
+              </Field>)}
+            </div>
+            {/* Kept for phones still on an older app version; the website and current app never use it as a panel default. */}
+            <div role="group" aria-labelledby="legacy-settings" className="max-w-5xl rounded-xl border border-dashed border-slate-300 bg-slate-50/70 p-4">
+              <h3 id="legacy-settings" className="text-sm font-semibold text-slate-700">Legacy (older app versions only)</h3>
+              <p className="mt-1 max-w-[70ch] text-xs text-slate-500">Not a panel default. New surveys leave the panel rating blank until the engineer or office chooses one (610, 620 or 720 Wp, or a custom rating).</p>
+              <div className="mt-3 grid gap-x-5 gap-y-5 sm:grid-cols-2 xl:grid-cols-3">
+                {SURVEY_CONSTANTS.filter(c => c.legacy).map(c => <Field key={c.key} label={c.label} hint={c.hint}>
+                  <Input type="number" inputMode="decimal" step="any" min="0" value={form[c.key] ?? ''} onChange={e => set(c.key, e.target.value)} required />
+                </Field>)}
+              </div>
+            </div>
           </div>}
         </SurveyKeysSection>}
         {current.id === 'tariffs' && <SurveyKeysSection keys={SURVEY_TARIFFS.map(t => t.key)} title="Tariffs"
@@ -68,9 +80,9 @@ export default function SettingsPage() {
             </Field>)}
           </div>}
         </SurveyKeysSection>}
-        {current.id === 'photos' && <SurveyKeysSection keys={SITE_TYPES.map(([t]) => `mandatory_photos_${t}`)} title="Mandatory photos"
-          desc="The app and the server refuse Submit until these photos are attached. Choose per site type.">
-          {(form, set) => <MandatoryPhotosGrid form={form} set={set} />}
+        {current.id === 'photos' && <SurveyKeysSection keys={SITE_TYPES.map(([t]) => `mandatory_photos_${t}`)} title="Suggested photos (checklist only — never required to finish a survey)"
+          desc="The app shows these photos as a reminder checklist per site type. A survey can always be finished without them.">
+          {(form, set) => <SuggestedPhotosGrid form={form} set={set} />}
         </SurveyKeysSection>}
     </div>
   </>
@@ -281,10 +293,10 @@ function RolesForm({ data, desc, onSaved }: { data: PermissionMatrix; desc: stri
 
 // ---------------------------------------------------------------- site survey settings
 // Same keys as the API (SurveySettingsService); the mobile app reads them for its calculations and Submit checks.
-const SURVEY_CONSTANTS = [
-  { key: 'generation_per_kw_per_day', label: 'Generation per kW per day (units)', hint: 'Default 4' },
+const SURVEY_CONSTANTS: { key: string; label: string; hint: string; legacy?: boolean }[] = [
+  { key: 'generation_per_kw_per_day', label: 'Generation assumption (units per kW per day)', hint: 'Default 4 · an assumption for estimates, not measured sunlight' },
   { key: 'area_per_kw_sqft', label: 'Roof area per kW (sq.ft)', hint: 'Default 50' },
-  { key: 'default_panel_wp', label: 'Panel rating (Wp)', hint: 'Default 550' },
+  { key: 'default_panel_wp', label: 'Legacy panel rating (Wp)', hint: 'Used only by older app versions', legacy: true },
   { key: 'cable_buffer_multiplier', label: 'Cable buffer multiplier', hint: '1.2 = 20% extra' },
   { key: 'days_in_24_months', label: 'Days in 24 months', hint: 'Default 730' },
   { key: 'days_in_month', label: 'Days per month', hint: 'Default 30' },
@@ -326,10 +338,11 @@ function SurveyKeysSection({ keys, title, desc, children }: {
   </form>
 }
 
-function MandatoryPhotosGrid({ form, set }: { form: Record<string, string>; set: (k: string, v: string) => void }) {
+/** Suggested photos per site type: a reminder checklist in the app; never blocks finishing a survey. */
+function SuggestedPhotosGrid({ form, set }: { form: Record<string, string>; set: (k: string, v: string) => void }) {
   return <div className="overflow-x-auto">
     <table className="min-w-full text-sm">
-      <caption className="sr-only">Mandatory photos per site type</caption>
+      <caption className="sr-only">Suggested photos per site type (checklist only)</caption>
       <thead><tr className="border-b border-slate-200">
         <th scope="col" className="py-3 pr-4 text-left text-xs font-semibold text-slate-500">Site type</th>
         {PHOTO_TAGS.map(([, l]) => <th key={l} scope="col" className="px-3 py-3 text-center text-xs font-semibold text-slate-500">{l}</th>)}
@@ -339,7 +352,7 @@ function MandatoryPhotosGrid({ form, set }: { form: Record<string, string>; set:
         const tags = (form[key] ?? '').split(',').map(t => t.trim()).filter(Boolean)
         const toggle = (tag: string) => set(key, (tags.includes(tag) ? tags.filter(t => t !== tag) : [...tags, tag]).join(','))
         return <tr key={type} className="border-b border-slate-100 last:border-0 hover:bg-slate-50">
-          <th scope="row" className="py-1 pr-4 text-left font-medium text-slate-800">{label}<span className="block text-xs font-normal text-slate-500">{tags.length} required</span></th>
+          <th scope="row" className="py-1 pr-4 text-left font-medium text-slate-800">{label}<span className="block text-xs font-normal text-slate-500">{tags.length} suggested</span></th>
           {PHOTO_TAGS.map(([tag, l]) => <td key={tag} className="px-3 py-1 text-center">
             {/* the whole cell is the touch target (44 px), not just the 16 px box */}
             <label className="inline-flex h-11 w-11 cursor-pointer items-center justify-center rounded-lg transition-colors hover:bg-sky-50">

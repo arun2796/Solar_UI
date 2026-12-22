@@ -3,6 +3,7 @@ import type { DevUser } from './devAuth'
 import { accessToken, API_URL, logout, refresh, setSession, type AuthResponse } from './session'
 import { queryClient } from './queryClient'
 import { SECTIONS } from './types'
+import { fileNameFromContentDisposition } from './pdfFileName'
 import type { Appointment, AppointmentUpsert, AppUser, Client, ClientUpsert, Company, DashboardSummary, DefectSummaryItem, Engineer, FieldRole, Me, Paged, PermissionMatrix, Report, ReportFields, ReportListItem, ScheduleItem, ShareLink, SurveyComment, SurveyDetail, SurveyListItem, SurveyReassign, SurveyTaskCreate, UserCreate, UserPermissions } from './types'
 
 export { API_URL }
@@ -126,6 +127,9 @@ export const api = {
     correct: (id: string, d: { version: number; reason: string; fields: ReportFields }) => http.post<Report>(`/reports/${id}/corrections`, d).then(r => r.data),
     pdfUrl: (id: string, download = false) => `${API_URL}/reports/${id}/pdf${download ? '?download=true' : ''}`,
     pdfBlob: (id: string) => http.get(`/reports/${id}/pdf`, { responseType: 'blob', timeout: 90_000 }).then(r => r.data as Blob, unblobError),
+    /** The PDF plus the file name the API suggests (Content-Disposition, exposed by CORS), or null if none was sent. */
+    pdfFile: (id: string) => http.get(`/reports/${id}/pdf`, { responseType: 'blob', timeout: 90_000 })
+      .then(r => ({ blob: r.data as Blob, fileName: fileNameFromContentDisposition(r.headers['content-disposition'] as string | undefined) }), unblobError),
     shareLink: (id: string) => http.post<ShareLink>(`/reports/${id}/share-link`).then(r => r.data),
   },
   appointments: {
@@ -162,7 +166,7 @@ export const api = {
     get: (id: string) => http.get<SurveyDetail>(`/surveys/${id}`).then(r => r.data),
     createTask: (d: SurveyTaskCreate) => http.post<SurveyDetail>('/surveys/tasks', d).then(r => r.data),
     reassign: (id: string, d: SurveyReassign) => http.post<SurveyDetail>(`/surveys/${id}/reassign`, d).then(r => r.data),
-    update: (id: string, d: { version: number; data: any; overrides?: any }) =>
+    update: (id: string, d: { version: number; data: Record<string, unknown>; overrides?: Record<string, unknown> | null }) =>
       http.put<SurveyDetail>(`/surveys/${id}`, d).then(r => r.data),
     updateStatus: (id: string, d: { status: string; internalComments?: string | null }) =>
       http.post<SurveyDetail>(`/surveys/${id}/status`, d).then(r => r.data),
@@ -172,7 +176,8 @@ export const api = {
       add: (id: string, body: string) => http.post<SurveyComment>(`/surveys/${id}/comments`, { body }).then(r => r.data),
     },
     pdfUrl: (id: string, download = false) => `${API_URL}/surveys/${id}/pdf${download ? '?download=true' : ''}`,
-    pdfBlob: (id: string) => http.get(`/surveys/${id}/pdf`, { responseType: 'blob', timeout: 90_000 }).then(r => r.data as Blob, unblobError),
+    /** v: the survey version, so a preview after an edit is never served from a cache. */
+    pdfBlob: (id: string, v?: number) => http.get(`/surveys/${id}/pdf`, { responseType: 'blob', timeout: 90_000, params: q({ v }) }).then(r => r.data as Blob, unblobError),
     shareLink: (id: string) => http.post<{ url: string; expiresAt: string }>(`/surveys/${id}/share-link`).then(r => r.data),
     email: (id: string, email?: string) => http.post<{ message: string }>(`/surveys/${id}/email`, { email }).then(r => r.data),
     settings: {
