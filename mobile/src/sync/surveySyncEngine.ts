@@ -42,6 +42,7 @@ export async function runSurveySync(): Promise<void> {
       const list = await surveyDrafts.all(owner)
       for (const d of list) {
         if (PARKED.has(d.syncState)) continue
+        if ((busyUntil.get(d.localId) ?? 0) > Date.now()) continue      // the server asked us to wait
         await syncOneSurvey(d)
       }
 
@@ -54,9 +55,12 @@ export async function runSurveySync(): Promise<void> {
       }
       await refreshAssignedSurveys(owner)          // tasks and drafts the office assigned or reassigned to this account
     } while (queued)
-    // Work still queued (e.g. the network was not fully up right after reconnecting): try again shortly by itself.
+    // Work still queued (the network was not fully up, the server was busy, photos still to upload): try again by itself,
+    // after the server's Retry-After / the backoff when it was busy.
     const left = await surveyDrafts.all(owner)
-    if (left.some(d => d.syncState === 'submitting' || (d.syncState === 'local' && d.dirty === 1))) scheduleSurveySync(15_000)
+    const waiting = left.filter(d => d.syncState === 'submitting'
+      || (d.syncState === 'local' && (d.dirty === 1 || hasPendingMedia({ ...d, photos: d.photos?.filter(p => !p.error) }))))   // a refused photo waits for the engineer
+    if (waiting.length > 0) scheduleSurveySync(Math.max(15_000, ...waiting.map(d => busyUntil.get(d.localId) ?? 0).map(t => t - Date.now())))
   } finally {
     running = false
     // Screens reload on the sync tick: a survey submitted offline then shows as sent (SV number, PDF and sharing).
@@ -145,134 +149,184 @@ async function sendFields(d: SurveyDraft, serverId: string, version: number, kin
   return res
 }
 
+/** The server is busy or briefly unavailable (408, 425, 429, 5xx): kept and retried by itself, never marked failed. */
+const isBusy = (err: unknown) => { const st = statusOf(err); return st === 408 || st === 425 || st === 429 || (st !== undefined && st >= 500) }
+
+/** Per survey: retry not before this time (Retry-After, else 5 s doubling up to 10 min). Reset by a good pass. */
+const busyUntil = new Map<string, number>()
+const busyAttempts = new Map<string, number>()
+
+function noteBusy(localId: string, err: unknown) {
+  const n = (busyAttempts.get(localId) ?? 0) + 1
+  busyAttempts.set(localId, n)
+  const header = Number((err as { response?: { headers?: Record<string, string> } })?.response?.headers?.['retry-after'])
+  const wait = Number.isFinite(header) && header > 0 ? Math.min(header * 1000, 10 * 60_000) : Math.min(10 * 60_000, 5000 * 2 ** (n - 1))
+  busyUntil.set(localId, Date.now() + wait)
+}
+
 /** 403, or 404 for a survey this phone created there: an explicit refusal for this account, never treated as offline. */
 const refused = (err: unknown, d: SurveyDraft) => statusOf(err) === 403 || (statusOf(err) === 404 && !!d.serverId)
 
 async function syncOneSurvey(d: SurveyDraft) {
   try {
-    let serverId = d.serverId
-    let version = d.version
-
-    // 0. An assigned task opened offline: start it on the server first, so it is a draft before any edit goes up.
-    if (serverId && d.startPending === 1) {
-      const started = (await api.surveys.start(serverId)) as ServerSurvey
-      version = started.version ?? version
-      const base = JSON.stringify(wireOf(started))
-      await surveyDrafts.patch(d.localId, { startPending: 0, version, serverBase: base })
-      d = { ...d, startPending: 0, version, serverBase: base }
-    }
-
-    // 1. Create on the server if not yet created (idempotent on the phone's localId)
-    if (!serverId) {
-      await surveyDrafts.patch(d.localId, { syncState: 'syncing' })
-      const s0 = d.sections?.section0
-      const createRes = await api.surveys.create({
-        clientLocalId: d.localId,
-        clientId: s0?.clientId ?? null,
-        customerName: s0?.customerName?.trim() ?? '',     // may be empty on a draft; required only to finish
-        siteAddress: s0?.siteAddress?.trim() ?? '',
-        siteType: s0?.siteType || 'commercial',
-        dateOfVisit: s0?.visitDate || localDate(),
-        gpsLatitude: s0?.gpsLat ?? null,
-        gpsLongitude: s0?.gpsLng ?? null,
-        gpsAccuracy: s0?.gpsAccuracy ?? null,
-      })
-      serverId = createRes.survey.id as string
-      version = createRes.survey.version
-      const base = JSON.stringify(wireOf(createRes.survey))
-      await surveyDrafts.patch(d.localId, { serverId, version, surveyNumber: createRes.survey.surveyRef, syncState: 'local', serverBase: base })
-      d = { ...d, serverId, version, serverBase: base }
-    }
-    if (!version || version < 1) {
-      const remote = await api.surveys.get(serverId)
-      version = remote?.version > 0 ? remote.version : 1
-      await surveyDrafts.patch(d.localId, { version })
-    }
-
-    // 2. Fields. editSeq is read before sending: edits typed during the upload keep the draft dirty.
-    if (d.dirty === 1 && d.submitRequested !== 1) {
-      await surveyDrafts.patch(d.localId, { syncState: 'syncing' })
-      const res = await sendFields(d, serverId, version, 'update')
-      if (res === 'conflict' || res === 'already-final') return
-      version = res.version
-    }
-
-    // 3. Signatures (optional)
-    for (const kind of ['engineer', 'customer'] as const) {
-      const pending = kind === 'engineer' ? d.engineerSigPending : d.customerSigPending
-      const uri = kind === 'engineer' ? d.engineerSigUri : d.customerSigUri
-      if (pending === 1 && uri) {
-        await api.surveys.signature(serverId, kind, uri)
-        await surveyDrafts.patch(d.localId, kind === 'engineer' ? { engineerSigPending: 0 } : { customerSigPending: 0 })
-      }
-    }
-
-    // 4. Photos (optional): deletions first, then each new photo exactly once. The phone's photo id goes up with it,
-    //    so a retry after a lost reply returns the stored photo instead of adding a second one.
-    for (const photoId of d.pendingPhotoDeletes ?? []) {
-      try { await api.surveys.deletePhoto(serverId, photoId) } catch (err) { if (statusOf(err) !== 404) throw err }
-      await surveyDrafts.ackPhotoDelete(d.localId, photoId)
-    }
-    const failedPhotos: string[] = []
-    for (const p of d.photos ?? []) {
-      if (p.pending !== 1 || !p.localUri) continue
-      try {
-        const uploaded = await api.surveys.photo(serverId, {
-          sectionNumber: mapSectionToNumber(p.section),
-          tag: p.section,
-          caption: p.caption,
-          latitude: p.latitude,
-          longitude: p.longitude,
-          takenAt: p.capturedAt,
-          fileUri: p.localUri,
-          clientPhotoId: UUID.test(p.id) ? p.id : null,
-        })
-        await surveyDrafts.ackPhoto(d.localId, p.id, uploaded?.id ?? null)
-      } catch (err) {
-        if (isNetworkError(err) || refused(err, d)) throw err
-        // The server refused this file (e.g. not a readable image): keep it on the phone to retry or remove.
-        await surveyDrafts.markPhotoError(d.localId, p.id, errorMessage(err))
-        failedPhotos.push(p.section)
-      }
-    }
-    if (failedPhotos.length > 0 && d.submitRequested === 1) {
-      await surveyDrafts.patch(d.localId, {
-        syncState: 'local', submitRequested: 0,
-        lastError: `Not finished: ${failedPhotos.length} photo(s) could not be uploaded. Retry or remove them (photos are optional), then finish again.`,
-      })
-      return
-    }
-
-    // 5. Finish, after every pending photo and signature is on the server. Submitted only when the API says so.
-    if (d.submitRequested === 1) {
-      await surveyDrafts.patch(d.localId, { syncState: 'submitting' })
-      try {
-        const submitted = await sendFields(d, serverId, version, 'submit')
-        if (submitted === 'conflict' || submitted === 'already-final') return
-        if (submitted.status && submitted.status === 'draft') throw new Error('The server did not confirm the survey as final.')
-        await surveyDrafts.patch(d.localId, { syncState: 'submitted', submitRequested: 0, surveyNumber: submitted.surveyRef ?? d.surveyNumber, lastError: null })
-      } catch (err) {
-        // The server refused the survey as it is (e.g. customer name missing): back to a draft the engineer can fix.
-        if (statusOf(err) === 400 || statusOf(err) === 422) {
-          await surveyDrafts.patch(d.localId, { syncState: 'local', submitRequested: 0, lastError: `Not finished: ${errorMessage(err)}` })
-          return
-        }
-        throw err
-      }
-    } else if (d.dirty !== 1 && failedPhotos.length === 0) {
-      await surveyDrafts.patch(d.localId, { syncState: 'synced', lastError: null })
-    }
+    await syncSurveySteps(d)
+    busyUntil.delete(d.localId)
+    busyAttempts.delete(d.localId)
   } catch (err) {
-    if (refused(err, d)) {
-      await surveyDrafts.patch(d.localId, { syncState: 'reassigned', submitRequested: 0, lastError: REASSIGNED_MESSAGE })
+    await handleSyncError(d, err)
+  }
+}
+
+async function syncSurveySteps(d: SurveyDraft) {
+  let serverId = d.serverId
+  let version = d.version
+
+  // 0. An assigned task opened offline: start it on the server first, so it is a draft before any edit goes up.
+  if (serverId && d.startPending === 1) {
+    const started = (await api.surveys.start(serverId)) as ServerSurvey
+    version = started.version ?? version
+    const base = JSON.stringify(wireOf(started))
+    await surveyDrafts.patch(d.localId, { startPending: 0, version, serverBase: base })
+    d = { ...d, startPending: 0, version, serverBase: base }
+  }
+
+  // 1. Create on the server if not yet created (idempotent on the phone's localId)
+  if (!serverId) {
+    await surveyDrafts.patch(d.localId, { syncState: 'syncing' })
+    const s0 = d.sections?.section0
+    const createRes = await api.surveys.create({
+      clientLocalId: d.localId,
+      clientId: s0?.clientId ?? null,
+      customerName: s0?.customerName?.trim() ?? '',     // may be empty on a draft; required only to finish
+      siteAddress: s0?.siteAddress?.trim() ?? '',
+      siteType: s0?.siteType || 'commercial',
+      dateOfVisit: s0?.visitDate || localDate(),
+      gpsLatitude: s0?.gpsLat ?? null,
+      gpsLongitude: s0?.gpsLng ?? null,
+      gpsAccuracy: s0?.gpsAccuracy ?? null,
+    })
+    serverId = createRes.survey.id as string
+    version = createRes.survey.version
+    const base = JSON.stringify(wireOf(createRes.survey))
+    await surveyDrafts.patch(d.localId, { serverId, version, surveyNumber: createRes.survey.surveyRef, syncState: 'local', serverBase: base })
+    d = { ...d, serverId, version, serverBase: base }
+  }
+  if (!version || version < 1) {
+    const remote = await api.surveys.get(serverId)
+    version = remote?.version > 0 ? remote.version : 1
+    await surveyDrafts.patch(d.localId, { version })
+  }
+
+  // 2. Fields. editSeq is read before sending: edits typed during the upload keep the draft dirty.
+  if (d.dirty === 1 && d.submitRequested !== 1) {
+    await surveyDrafts.patch(d.localId, { syncState: 'syncing' })
+    const res = await sendFields(d, serverId, version, 'update')
+    if (res === 'conflict' || res === 'already-final') return
+    version = res.version
+  }
+
+  // 3. Signatures (optional)
+  for (const kind of ['engineer', 'customer'] as const) {
+    const pending = kind === 'engineer' ? d.engineerSigPending : d.customerSigPending
+    const uri = kind === 'engineer' ? d.engineerSigUri : d.customerSigUri
+    if (pending === 1 && uri) {
+      await api.surveys.signature(serverId, kind, uri)
+      await surveyDrafts.ackSignature(d.localId, kind, uri)      // replaced meanwhile → stays pending
+    }
+  }
+
+  // 4. Photos (optional): deletions first, then each new photo exactly once. The phone's photo id goes up with it,
+  //    so a retry after a lost reply returns the stored photo instead of adding a second one.
+  for (const photoId of d.pendingPhotoDeletes ?? []) {
+    try { await api.surveys.deletePhoto(serverId, photoId) } catch (err) { if (statusOf(err) !== 404) throw err }
+    await surveyDrafts.ackPhotoDelete(d.localId, photoId)
+  }
+  const failedPhotos: string[] = []
+  for (const p of d.photos ?? []) {
+    if (p.pending !== 1 || !p.localUri) continue
+    try {
+      const uploaded = await api.surveys.photo(serverId, {
+        sectionNumber: mapSectionToNumber(p.section),
+        tag: p.section,
+        caption: p.caption,
+        latitude: p.latitude,
+        longitude: p.longitude,
+        takenAt: p.capturedAt,
+        fileUri: p.localUri,
+        clientPhotoId: UUID.test(p.id) ? p.id : null,
+      })
+      await surveyDrafts.ackPhoto(d.localId, p.id, uploaded?.id ?? null)
+    } catch (err) {
+      if (isNetworkError(err) || isBusy(err) || refused(err, d)) throw err
+      // The server refused this file (e.g. not a readable image): keep it on the phone to retry or remove.
+      await surveyDrafts.markPhotoError(d.localId, p.id, errorMessage(err))
+      failedPhotos.push(p.section)
+    }
+  }
+  if (failedPhotos.length > 0 && d.submitRequested === 1) {
+    await surveyDrafts.patch(d.localId, {
+      syncState: 'local', submitRequested: 0,
+      lastError: `Not finished: ${failedPhotos.length} photo(s) could not be uploaded. Retry or remove them (photos are optional), then finish again.`,
+    })
+    return
+  }
+
+  // 5. Finish, after every pending photo and signature is on the server. Submitted only when the API says so.
+  //    Media added, replaced or removed while this pass was uploading goes up first: read the queues again.
+  if (d.submitRequested === 1) {
+    const fresh = await surveyDrafts.get(d.localId)
+    if (fresh && hasPendingMedia(fresh)) {
+      if (fresh.photos?.some(p => p.pending === 1 && p.error)) {
+        await surveyDrafts.patch(d.localId, {
+          syncState: 'local', submitRequested: 0,
+          lastError: 'Not finished: a photo could not be uploaded. Retry or remove it (photos are optional), then finish again.',
+        })
+        return
+      }
+      scheduleSurveySync(500)        // the next pass uploads them, then finishes
       return
     }
-    // Offline or server unreachable: keep the work and try again later. Anything else needs the engineer's attention.
-    await surveyDrafts.patch(d.localId, {
-      syncState: isNetworkError(err) ? (d.submitRequested === 1 ? 'submitting' : 'local') : 'failed',
-      lastError: isNetworkError(err) ? null : errorMessage(err),
-    })
+
+    await surveyDrafts.patch(d.localId, { syncState: 'submitting' })
+    try {
+      const submitted = await sendFields(d, serverId, version, 'submit')
+      if (submitted === 'conflict' || submitted === 'already-final') return
+      if (submitted.status && submitted.status === 'draft') throw new Error('The server did not confirm the survey as final.')
+      await surveyDrafts.patch(d.localId, { syncState: 'submitted', submitRequested: 0, surveyNumber: submitted.surveyRef ?? d.surveyNumber, lastError: null })
+    } catch (err) {
+      // The server refused the survey as it is (e.g. customer name missing): back to a draft the engineer can fix.
+      if (statusOf(err) === 400 || statusOf(err) === 422) {
+        await surveyDrafts.patch(d.localId, { syncState: 'local', submitRequested: 0, lastError: `Not finished: ${errorMessage(err)}` })
+        return
+      }
+      throw err
+    }
+  } else if (d.dirty !== 1 && failedPhotos.length === 0) {
+    await surveyDrafts.patch(d.localId, { syncState: 'synced', lastError: null })
   }
+}
+
+async function handleSyncError(d: SurveyDraft, err: unknown) {
+  d = (await surveyDrafts.get(d.localId)) ?? d     // after a create in this pass it has its server id
+  if (refused(err, d)) {
+    await surveyDrafts.patch(d.localId, { syncState: 'reassigned', submitRequested: 0, lastError: REASSIGNED_MESSAGE })
+    return
+  }
+  // Offline, server unreachable or busy: keep the work and try again later. Anything else needs the engineer's attention.
+  const busy = isBusy(err)
+  if (busy) noteBusy(d.localId, err)
+  await surveyDrafts.patch(d.localId, {
+    syncState: isNetworkError(err) || busy ? (d.submitRequested === 1 ? 'submitting' : 'local') : 'failed',
+    lastError: isNetworkError(err) ? null : busy ? `The server is busy (HTTP ${statusOf(err)}). Your work is kept and sent again automatically.` : errorMessage(err),
+  })
+}
+
+/** Anything on the phone that still has to reach the server before the survey can be finished. */
+export function hasPendingMedia(d: Pick<SurveyDraft, 'photos' | 'pendingPhotoDeletes' | 'engineerSigPending' | 'customerSigPending' | 'engineerSigUri' | 'customerSigUri'>): boolean {
+  return (d.pendingPhotoDeletes?.length ?? 0) > 0
+    || (d.photos ?? []).some(p => p.pending === 1 && !!p.localUri)
+    || (d.engineerSigPending === 1 && !!d.engineerSigUri)
+    || (d.customerSigPending === 1 && !!d.customerSigUri)
 }
 
 function mapSectionToNumber(section: string): number {

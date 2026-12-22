@@ -10,10 +10,11 @@
 #     powershell -File scripts\build-apk.ps1 -Profile test -Architectures x86_64
 #
 #   Production build (HTTPS API only, developer sign-in off, does not depend on this PC):
-#     powershell -File scripts\build-apk.ps1 -Profile production -ApiUrl https://solar-api.example.net -Keystore C:\keys\solar-release.jks -KeyAlias solar
+#     powershell -File scripts\build-apk.ps1 -Profile production -ApiUrl https://solar-api.runasp.net -Keystore C:\keys\solar-release-2026-12.jks -KeyAlias solar
 #
-# Without -Keystore the APK is signed with the debug key: fine for sideloading, not for the Play Store. Keep the same
-# release key for every future version, otherwise phones must uninstall the app (and lose unsynced drafts) to update.
+# A production build needs -Keystore (the release key); it is never signed with the debug key. Test builds without
+# -Keystore are signed with the debug key (sideloading only). Keep the same release key for every future version,
+# otherwise phones must uninstall the app (and lose unsynced drafts) to update.
 # Needs: Node, JDK 17, Android SDK (ANDROID_HOME), Windows long paths enabled (see README).
 param(
   [Parameter(Mandatory = $true)][ValidateSet("test", "production")][string]$Profile,
@@ -24,6 +25,9 @@ param(
   [string]$Architectures          # e.g. x86_64 (emulator) or arm64-v8a; empty = all four (needed for real phones)
 )
 $ErrorActionPreference = "Stop"
+if ($Profile -eq "production" -and -not $Keystore) {
+  throw "A production APK must be signed with the release key: pass -Keystore C:\keys\solar-release-2026-12.jks (never the debug key)."
+}
 $root = Split-Path -Parent $PSScriptRoot          # mobile/
 Set-Location $root
 

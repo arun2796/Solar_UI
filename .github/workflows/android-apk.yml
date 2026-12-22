@@ -2,13 +2,14 @@ name: android-apk
 
 # Builds a PRODUCTION APK on Linux and uploads it as an artifact. Run manually from the Actions tab.
 # The API address must be the deployed HTTPS API; app.config.ts rejects http:// and developer sign-in for production.
-# Signing: with the secrets ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS the APK is signed with
-# your release key; otherwise it is signed with the debug key (sideloading only).
+# Signing: needs the secrets ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS (the release key).
+# Without them the job stops before building: a production APK is never signed with the debug key.
 on:
   workflow_dispatch:
     inputs:
       api_url:
-        description: "Deployed HTTPS API address baked into the app (e.g. https://solar-api.azurewebsites.net)"
+        description: "Deployed HTTPS API address baked into the app"
+        default: "https://solar-api.runasp.net"
         required: true
 
 jobs:
@@ -21,6 +22,16 @@ jobs:
       EXPO_PUBLIC_API_URL: ${{ inputs.api_url }}
       EXPO_PUBLIC_DEV_LOGIN: "false"
     steps:
+      - name: Refuse to build without the release key
+        env:
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KS_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        working-directory: .
+        run: |
+          if [ -z "$KS_B64" ] || [ -z "$KS_PASS" ] || [ -z "$KS_ALIAS" ]; then
+            echo "::error::Release keystore secrets are not set: a production APK is never signed with the debug key"; exit 1
+          fi
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 24, cache: npm, cache-dependency-path: mobile/package-lock.json }
@@ -37,22 +48,18 @@ jobs:
           unzip -p android/app/build/outputs/apk/release/app-release.apk assets/index.android.bundle > /tmp/bundle
           grep -q "$EXPO_PUBLIC_API_URL" /tmp/bundle
           ! grep -aq -e "192\.168\." -e "10\.0\.2\.2" -e "localhost:5000" /tmp/bundle
-      - name: Sign with the release key (when configured)
+      - name: Sign with the release key
         env:
           KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KS_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
         run: |
           APK=android/app/build/outputs/apk/release/app-release.apk
-          if [ -n "$KS_B64" ]; then
-            echo "$KS_B64" | base64 -d > /tmp/release.jks
-            BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
-            "$BT/apksigner" sign --v4-signing-enabled false --ks /tmp/release.jks --ks-key-alias "$KS_ALIAS" --ks-pass env:KS_PASS --out solar-maintenance.apk "$APK"
-            rm /tmp/release.jks
-          else
-            echo "::warning::No release keystore secrets: APK is signed with the debug key"
-            cp "$APK" solar-maintenance.apk
-          fi
+          echo "$KS_B64" | base64 -d > /tmp/release.jks
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$BT/apksigner" sign --v4-signing-enabled false --ks /tmp/release.jks --ks-key-alias "$KS_ALIAS" --ks-pass env:KS_PASS --out solar-maintenance.apk "$APK"
+          rm /tmp/release.jks
+          "$BT/apksigner" verify solar-maintenance.apk
       - uses: actions/upload-artifact@v4
         with:
           name: solar-maintenance-apk

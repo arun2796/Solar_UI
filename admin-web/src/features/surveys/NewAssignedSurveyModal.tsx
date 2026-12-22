@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, errorMessage } from '../../lib/api'
+import { istToday } from '../../lib/format'
 import type { SiteType, SurveyTaskCreate } from '../../lib/types'
 import { Button, Field, Input, Modal, Notice, Select, Textarea } from '../../components/ui'
 import { canAssign, PERM } from '../../lib/roles'
@@ -25,7 +26,7 @@ export function NewAssignedSurveyModal({ open, onClose, onCreated }: NewAssigned
   const [gpsLatitude, setGpsLatitude] = useState<string>('')
   const [gpsLongitude, setGpsLongitude] = useState<string>('')
   const [siteType, setSiteType] = useState<SiteType>('commercial')
-  const [plannedVisitDate, setPlannedVisitDate] = useState(new Date().toISOString().slice(0, 10))
+  const [plannedVisitDate, setPlannedVisitDate] = useState(() => istToday())   // IST business date (toISOString is UTC: wrong before 05:30 IST)
   const [assignmentNotes, setAssignmentNotes] = useState('')
   const [engineerId, setEngineerId] = useState('')
 
@@ -53,7 +54,7 @@ export function NewAssignedSurveyModal({ open, onClose, onCreated }: NewAssigned
     setGpsLatitude('')
     setGpsLongitude('')
     setSiteType('commercial')
-    setPlannedVisitDate(new Date().toISOString().slice(0, 10))
+    setPlannedVisitDate(istToday())
     setAssignmentNotes('')
     setEngineerId('')
     setErrors({})

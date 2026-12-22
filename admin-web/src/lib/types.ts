@@ -38,7 +38,12 @@ export type SurveyListItem = {
   /** Concurrency version (send it back on reassign). */
   version?: number
   assignedAt?: string | null
+  /** The date of the visit entered on the survey, else the planned visit date. */
+  visitDate?: string | null
 }
+
+/** Totals over every survey the list filters select (GET /surveys/summary). */
+export interface SurveySummary { total: number; submittedOrLater: number; won: number; recommendedKw: number }
 
 /** The calculator's assumptions behind the numbers (settings at the time of the last save). */
 export type SurveyAssumptions = {

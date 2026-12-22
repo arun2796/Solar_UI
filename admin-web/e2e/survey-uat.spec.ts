@@ -267,4 +267,55 @@ test.describe('site survey UAT fixes', () => {
     await expect(img).toBeVisible()
     await expect.poll(() => img.evaluate(el => (el as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
   })
+
+  test('SV-0004: an old survey shows no 550 Wp and no shadow warning; saving keeps them blank; a rating can be chosen', async ({ page, request }) => {
+    const created = await createSurvey(request, `E2E UAT legacy ${Date.now()}`)
+    // what the old version stored: no form version, the old app's 550 Wp, the old editor's 4 hours of sunlight
+    const legacyData = { ...created.data, formVersion: null, section4: { shadowObserved: 'NO', totalShadowFreeSunHours: 4 }, section9: { panelWp: 550, numberOfPanels: 1111, systemSizeKw: 800 } }
+    const legacy = await putSurvey(request, created, legacyData, { overrideSystemSizeKw: 800, overrideNumberOfPanels: 1111 })
+    expect(legacy.data.section9.panelWp).toBe(550)
+    expect(legacy.calculations.panelWpUsed ?? null).toBeNull()
+    expect(legacy.calculations.isShadowRisk).toBe(false)
+
+    await page.goto(`/surveys/${legacy.id}`)
+    await expect(page.getByText('1,111 panels · panel rating (Wp) not chosen')).toBeVisible()
+    await expect(page.getByText(/550 Wp/)).toHaveCount(0)
+    await expect(page.getByText(/Shadow Warning/i)).toHaveCount(0)
+    await expect(page.getByText(/older version/)).toHaveCount(0)
+
+    await page.getByRole('button', { name: 'Edit Survey' }).click()
+    const dialog = page.getByRole('dialog')
+    await dialog.getByRole('button', { name: '4. Shading & Sun' }).click()
+    await expect(dialog.getByLabel('Measured shadow-free sunlight (hours/day) — leave blank if not measured')).toHaveValue('')
+    await dialog.getByRole('button', { name: '6. Sizing & Verdict' }).click()
+    await expect(dialog.getByLabel('Recommended capacity (kW)')).toHaveValue('800')
+    await expect(dialog.getByRole('button', { name: 'Choose panel' })).toBeVisible()      // no rating chosen
+    await saveButton(page).click()
+    await expect(page.getByRole('dialog')).toHaveCount(0, { timeout: 15_000 })
+    const saved = await getSurvey(request, legacy.id)
+    expect(saved.data.formVersion).toBe(2)
+    expect(saved.data.section9.panelWp ?? null).toBeNull()
+    expect(saved.data.section4.totalShadowFreeSunHours ?? null).toBeNull()
+    expect(saved.overrides.overrideNumberOfPanels).toBe(1111)
+
+    // the panel rating is entered next to the panel count
+    const again = await openEdit(page, legacy.id)
+    await again.getByRole('button', { name: '6. Sizing & Verdict' }).click()
+    await again.getByRole('button', { name: 'Choose panel' }).click()
+    await again.getByRole('combobox', { name: 'Panel rating (Wp)' }).selectOption('720')
+    await expect(again.getByText(/Actual array: 799\.92 kWp/)).toBeVisible()
+    await saveButton(page).click()
+    await expect(page.getByRole('dialog')).toHaveCount(0, { timeout: 15_000 })
+    await expect(page.getByText('1,111 panels × 720 Wp')).toBeVisible()
+  })
+
+  test('status dialog offers only the next steps', async ({ page, request }) => {
+    const s = await createSurvey(request, `E2E UAT status ${Date.now()}`)
+    await page.goto(`/surveys/${s.id}`)
+    await page.getByRole('button', { name: 'Review / Change Status' }).click()
+    const options = await page.getByRole('dialog').getByRole('combobox').first().locator('option').allTextContents()
+    expect(options.join('|')).not.toMatch(/Won|Lost|Proposal|Submitted/)      // a draft is submitted from the app
+    const r = await request.post(`${API}/surveys/${s.id}/status`, { headers: auth(), data: { status: 'won' } })
+    expect(r.status()).toBe(409)
+  })
 })

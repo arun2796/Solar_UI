@@ -143,3 +143,35 @@ test('conflict values are shown readably', () => {
   assert.equal(displayValue(true), 'Yes')
   assert.equal(displayValue(['A', 'B']), 'A, B')
 })
+
+test('SV-0004: an old survey opens without the old 550 Wp / 4 h, and saving stores them blank', () => {
+  const sv4: SurveyLike = {
+    ...empty,
+    data: {
+      ...empty.data,
+      section2: { units24Months: 390_200 }, section3: { availableAreaSqft: 82_914 },
+      section4: { shadowObserved: 'NO', totalShadowFreeSunHours: 4 },
+      section9: { panelWp: 550, numberOfPanels: 1111, systemSizeKw: 800 },
+    },
+    overrides: { overrideSystemSizeKw: 800, overrideNumberOfPanels: 1111 },
+  }
+  const f = formFromSurvey(sv4)
+  assert.equal(f['section9.panelWp'], '', '550 was the old app default, not a choice')
+  assert.equal(f['section4.totalShadowFreeSunHours'], '', '4 h was the old editor filler')
+  assert.equal(f['overrides.overrideSystemSizeKw'], '800')
+  assert.equal(f['overrides.overrideNumberOfPanels'], '1111')
+
+  const p = edit(sv4, {})
+  assert.equal(p.data.formVersion, 2)
+  assert.equal(p.data.section9.panelWp, null)
+  assert.equal(p.data.section4.totalShadowFreeSunHours, null)
+  assert.equal(p.data.section4.shadowObserved, 'NO', 'other answers stay')
+  const r = resolveSurvey(p.data, p.overrides)
+  assert.equal(r.panelWpUsed, null)
+  assert.equal(r.isShadowRisk, false)
+
+  // choosing a rating after the panel count works as usual
+  const chosen = edit(sv4, { 'section9.panelWp': '720' })
+  assert.equal(chosen.data.section9.panelWp, 720)
+  assert.equal(resolveSurvey(chosen.data, chosen.overrides).actualArrayKwp, 799.92)
+})

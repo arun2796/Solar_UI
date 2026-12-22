@@ -37,6 +37,7 @@ export default function SurveysLayout() {
       <Stack.Screen name="task/[id]" options={{ headerTitle: () => <HeaderBrand title="Assigned Survey Task" />, title: 'Assigned Survey Task' }} />
       <Stack.Screen name="[id]/index" options={{ title: 'Survey Form' }} />
       <Stack.Screen name="[id]/success" options={{ title: 'Site survey', headerBackVisible: false }} />
+      <Stack.Screen name="view/[serverId]" options={{ headerTitle: () => <HeaderBrand title="Submitted Survey" />, title: 'Submitted Survey' }} />
     </Stack>
   )
 }

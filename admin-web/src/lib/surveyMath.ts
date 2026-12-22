@@ -18,7 +18,7 @@ export interface MathSettings {
   daysIn24Months: number          // days_in_24_months
   daysInMonth: number             // days_in_month
   cableBufferMultiplier: number   // cable_buffer_multiplier
-  defaultPanelWp: number          // default_panel_wp (legacy surveys only)
+  defaultPanelWp: number          // default_panel_wp (kept for the settings page; the numbers never assume a rating)
 }
 
 export const DEFAULT_MATH_SETTINGS: MathSettings = {
@@ -46,7 +46,10 @@ export interface MathData {
   formVersion?: number | null
   section2?: { units24Months?: number | null; tariffRateRsPerUnit?: number | null } | null
   section3?: { lengthFt?: number | null; widthFt?: number | null; availableAreaSqft?: number | null; obstructionAreasSqft?: number[] | null } | null
-  section4?: { shadowObserved?: string | null; shadowAreaPercent?: number | null; totalShadowFreeSunHours?: number | null } | null
+  section4?: {
+    shadowObserved?: string | null; shadowAreaPercent?: number | null; totalShadowFreeSunHours?: number | null
+    sunExposure8To10AmHours?: number | null; sunExposure10AmTo2PmHours?: number | null; sunExposure2To5PmHours?: number | null
+  } | null
   section5?: { cableRouteLengthsM?: number[] | null } | null
   section6?: { feasibilityRecommendedCapacityKw?: number | null } | null
   section9?: { panelWp?: number | null; panelTechnology?: string | null } | null
@@ -119,6 +122,39 @@ export function arrayKwp(count: number | null | undefined, wp: number | null | u
   return c != null && w != null ? round2((c * w) / 1000) : null
 }
 
+// ---------------------------------------------------------------- legacy surveys (saved before form version 2)
+
+/** Older app versions sent this panel rating when none was chosen. On a legacy survey it means "not chosen". */
+export const LEGACY_APP_PANEL_WP = 550
+/** The website's editor before form version 2 filled a blank sunlight field with this many hours. */
+export const LEGACY_EDITOR_SUN_HOURS = 4
+
+export const isLegacySurvey = (data: MathData | null | undefined) => (data?.formVersion ?? 1) < FORM_VERSION
+
+/**
+ * Which stored values of a legacy survey are old defaults nobody entered: a 550 Wp panel rating, and a 4-hour sunlight
+ * total that the per-window hours do not add up to. Form version 2 surveys have none.
+ */
+export function legacyFillers(data: MathData | null | undefined): { panelWp: boolean; sunHours: boolean } {
+  if (!isLegacySurvey(data)) return { panelWp: false, sunHours: false }
+  const s4 = data?.section4
+  const windows = (s4?.sunExposure8To10AmHours ?? 0) + (s4?.sunExposure10AmTo2PmHours ?? 0) + (s4?.sunExposure2To5PmHours ?? 0)
+  return {
+    panelWp: data?.section9?.panelWp === LEGACY_APP_PANEL_WP,
+    sunHours: s4?.totalShadowFreeSunHours === LEGACY_EDITOR_SUN_HOURS && round2(windows) !== LEGACY_EDITOR_SUN_HOURS,
+  }
+}
+
+/** A copy of the survey data with the old defaults (see legacyFillers) blanked. */
+export function withoutLegacyFillers<T extends MathData | null | undefined>(data: T): T {
+  const f = legacyFillers(data)
+  if (!data || (!f.panelWp && !f.sunHours)) return data
+  const out = { ...data } as MathData
+  if (f.panelWp) out.section9 = { ...out.section9, panelWp: null }
+  if (f.sunHours) out.section4 = { ...out.section4, totalShadowFreeSunHours: null }
+  return out as T
+}
+
 // ---------------------------------------------------------------- the calculation
 
 /** The estimate only: consumption kW = (24-month units ÷ days) ÷ generation; roof kW = net sq ft ÷ sq ft per kW. */
@@ -165,16 +201,17 @@ export function estimateSurvey(data: MathData | null | undefined, settings: Math
 }
 
 /** Every survey number, from the saved form and overrides (the API's SurveyCalculator.Resolve). */
-export function resolveSurvey(data: MathData | null | undefined, o: MathOverrides | null | undefined, settings: MathSettings = DEFAULT_MATH_SETTINGS): SurveyMath {
+export function resolveSurvey(raw: MathData | null | undefined, o: MathOverrides | null | undefined, settings: MathSettings = DEFAULT_MATH_SETTINGS): SurveyMath {
+  const data = withoutLegacyFillers(raw)
   const est = estimateSurvey(data, settings)
-  const legacy = (data?.formVersion ?? 1) < FORM_VERSION
+  const legacy = isLegacySurvey(data)
   const s2 = data?.section2, s6 = data?.section6, s9 = data?.section9
 
   const manualKw = legacy ? positive(o?.overrideSystemSizeKw) ?? positive(s6?.feasibilityRecommendedCapacityKw) : positive(o?.overrideSystemSizeKw)
   const recommended = manualKw != null ? round2(manualKw) : legacy ? est.estimatedSystemSizeKw : null
   const recommendationSource: SurveyMath['recommendationSource'] = manualKw != null ? 'manual' : recommended != null ? 'estimate' : 'pending'
 
-  const wp = positive(s9?.panelWp) ?? (legacy ? positive(settings.defaultPanelWp) : null)
+  const wp = positive(s9?.panelWp)                          // only a chosen rating; never assumed
   const suggested = suggestedPanelCount(recommended, wp)
   const manualPanels = positive(o?.overrideNumberOfPanels)
   const panels = manualPanels ?? suggested

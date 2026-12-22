@@ -59,7 +59,9 @@ async function open(): Promise<SQLite.SQLiteDatabase> {
       engineerSigUri text, engineerSigPending integer not null default 0, clientSigUri text, clientSigPending integer not null default 0,
       submitRequested integer not null default 0, reportRef text, nextVisitDate text, lastError text, attempts integer not null default 0,
       nextAttemptAt text, conflictJson text, localUpdatedAt text not null, createdAt text not null);
-    create table if not exists clients_cache (id text primary key, json text not null, cachedAt text not null);
+    -- clients cached per account (a shared phone never shows one account's clients to another); the old shared cache is dropped
+    drop table if exists clients_cache;
+    create table if not exists clients_cache_by_owner (owner text not null, id text not null, json text not null, cachedAt text not null, primary key (owner, id));
     create table if not exists meta (key text primary key, value text);
   `)
   // Upgrade databases created by older app versions (add columns introduced later).
@@ -169,21 +171,34 @@ export const drafts = {
   },
 }
 
+/** Clients cached for one account (owner = the signed-in user id). No owner → nothing is read or written. */
 export const clientsCache = {
-  /** Replaces the cache with the full server list (prunes clients that were removed or deactivated). */
-  async replaceAll(list: Client[]) {
+  /** Replaces this account's cache with the full server list (prunes clients that were removed or deactivated). */
+  async replaceAll(owner: string | null, list: Client[]) {
+    if (!owner) return
     const t = now()
     await serialWrite(d => d.withTransactionAsync(async () => {
-      await d.runAsync('delete from clients_cache')
-      for (const c of list) await d.runAsync('insert or replace into clients_cache (id, json, cachedAt) values (?,?,?)', c.id, JSON.stringify(c), t)
+      await d.runAsync('delete from clients_cache_by_owner where owner = ?', owner)
+      for (const c of list) await d.runAsync('insert or replace into clients_cache_by_owner (owner, id, json, cachedAt) values (?,?,?,?)', owner, c.id, JSON.stringify(c), t)
     }))
   },
-  async put(list: Client[]) {
+  async put(owner: string | null, list: Client[]) {
+    if (!owner) return
     const t = now()
-    await serialWrite(d => d.withTransactionAsync(async () => { for (const c of list) await d.runAsync('insert or replace into clients_cache (id, json, cachedAt) values (?,?,?)', c.id, JSON.stringify(c), t) }))
+    await serialWrite(d => d.withTransactionAsync(async () => {
+      for (const c of list) await d.runAsync('insert or replace into clients_cache_by_owner (owner, id, json, cachedAt) values (?,?,?,?)', owner, c.id, JSON.stringify(c), t)
+    }))
   },
-  async all(): Promise<Client[]> { const rows = await (await db()).getAllAsync<{ json: string }>('select json from clients_cache'); return rows.map(r => JSON.parse(r.json) as Client).sort((a, b) => a.name.localeCompare(b.name)) },
-  async get(id: string): Promise<Client | null> { const r = await (await db()).getFirstAsync<{ json: string }>('select json from clients_cache where id = ?', id); return r ? (JSON.parse(r.json) as Client) : null },
+  async all(owner: string | null): Promise<Client[]> {
+    if (!owner) return []
+    const rows = await (await db()).getAllAsync<{ json: string }>('select json from clients_cache_by_owner where owner = ?', owner)
+    return rows.map(r => JSON.parse(r.json) as Client).sort((a, b) => a.name.localeCompare(b.name))
+  },
+  async get(owner: string | null, id: string): Promise<Client | null> {
+    if (!owner) return null
+    const r = await (await db()).getFirstAsync<{ json: string }>('select json from clients_cache_by_owner where owner = ? and id = ?', owner, id)
+    return r ? (JSON.parse(r.json) as Client) : null
+  },
 }
 
 export const meta = {
