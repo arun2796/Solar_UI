@@ -203,7 +203,7 @@ async function syncOneSurvey(d: SurveyDraft) {
       const uri = kind === 'engineer' ? d.engineerSigUri : d.customerSigUri
       if (pending === 1 && uri) {
         await api.surveys.signature(serverId, kind, uri)
-        await surveyDrafts.patch(d.localId, kind === 'engineer' ? { engineerSigPending: 0 } : { customerSigPending: 0 })
+        await surveyDrafts.ackSignature(d.localId, kind, uri)      // replaced meanwhile → stays pending
       }
     }
 
@@ -244,7 +244,21 @@ async function syncOneSurvey(d: SurveyDraft) {
     }
 
     // 5. Finish, after every pending photo and signature is on the server. Submitted only when the API says so.
+    //    Media added, replaced or removed while this pass was uploading goes up first: read the queues again.
     if (d.submitRequested === 1) {
+      const fresh = await surveyDrafts.get(d.localId)
+      if (fresh && hasPendingMedia(fresh)) {
+        if (fresh.photos?.some(p => p.pending === 1 && p.error)) {
+          await surveyDrafts.patch(d.localId, {
+            syncState: 'local', submitRequested: 0,
+            lastError: 'Not finished: a photo could not be uploaded. Retry or remove it (photos are optional), then finish again.',
+          })
+          return
+        }
+        scheduleSurveySync(500)        // the next pass uploads them, then finishes
+        return
+      }
+
       await surveyDrafts.patch(d.localId, { syncState: 'submitting' })
       try {
         const submitted = await sendFields(d, serverId, version, 'submit')
@@ -273,6 +287,14 @@ async function syncOneSurvey(d: SurveyDraft) {
       lastError: isNetworkError(err) ? null : errorMessage(err),
     })
   }
+}
+
+/** Anything on the phone that still has to reach the server before the survey can be finished. */
+export function hasPendingMedia(d: Pick<SurveyDraft, 'photos' | 'pendingPhotoDeletes' | 'engineerSigPending' | 'customerSigPending' | 'engineerSigUri' | 'customerSigUri'>): boolean {
+  return (d.pendingPhotoDeletes?.length ?? 0) > 0
+    || (d.photos ?? []).some(p => p.pending === 1 && !!p.localUri)
+    || (d.engineerSigPending === 1 && !!d.engineerSigUri)
+    || (d.customerSigPending === 1 && !!d.customerSigUri)
 }
 
 function mapSectionToNumber(section: string): number {

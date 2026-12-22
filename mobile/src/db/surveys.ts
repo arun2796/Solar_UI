@@ -198,6 +198,8 @@ async function getJson<T>(tableName: string, id: string): Promise<T | null> {
 
 /* --------------------------------------------------- survey drafts --------------------------------------------------- */
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
 export const surveyDrafts = {
   async all(owner: string): Promise<SurveyDraft[]> {
     const rows = await (await reader()).getAllAsync<Row>('select * from survey_drafts where ownerUserId = ? order by rowid', owner)
@@ -341,6 +343,12 @@ export const surveyDrafts = {
       where localId = ? and coalesce(syncState, '') not in ('submitting','submitted','reassigned')`, ...vals, now(), localId))
   },
 
+  /** A signature reached the server. Still pending if it was replaced while uploading (the newer one goes up next). */
+  async ackSignature(localId: string, kind: 'engineer' | 'customer', uploadedUri: string) {
+    const col = kind === 'engineer' ? 'engineerSig' : 'customerSig'
+    await write(db => db.runAsync(`update survey_drafts set ${col}Pending = 0 where localId = ? and ${col}Uri = ?`, localId, uploadedUri))
+  },
+
   async setSignature(localId: string, kind: 'engineer' | 'customer', uri: string): Promise<boolean> {
     if (!localId || localId === 'new') return false
     return write(async db => {
@@ -378,9 +386,12 @@ export const surveyDrafts = {
       const photos = (s.photos || []).filter(p => p.id !== photoId)
       const sets = ['photos = ?']
       const vals: SQLite.SQLiteBindValue[] = [JSON.stringify(photos)]
-      if (target?.serverId) {   // already uploaded: delete it there too
+      // Delete it on the server too: by its server id once uploaded; by the phone's photo id while an upload may be in
+      // flight or its reply was lost (the server matches either; "not found" is fine).
+      const serverRef = target?.serverId ?? (target && s.serverId && UUID_RE.test(target.id) ? target.id : null)
+      if (serverRef && !(s.pendingPhotoDeletes || []).includes(serverRef)) {
         sets.push('pendingPhotoDeletes = ?')
-        vals.push(JSON.stringify([...(s.pendingPhotoDeletes || []), target.serverId]))
+        vals.push(JSON.stringify([...(s.pendingPhotoDeletes || []), serverRef]))
       }
       await db.runAsync(`update survey_drafts set ${sets.join(', ')}, dirty = 1, editSeq = coalesce(editSeq, 0) + 1, localUpdatedAt = ? where localId = ?`,
         ...vals, now(), localId)
@@ -412,6 +423,13 @@ export const surveyDrafts = {
     await write(async db => {
       const s = await getSurveyRow(db, localId)
       if (!s) return
+      if (!(s.photos || []).some(p => p.id === photoId)) {
+        // Removed on the phone while it was uploading: delete the uploaded copy on the next sync.
+        const queue = s.pendingPhotoDeletes || []
+        if (serverPhotoId && !queue.includes(serverPhotoId) && !queue.includes(photoId))
+          await db.runAsync('update survey_drafts set pendingPhotoDeletes = ?, dirty = 1 where localId = ?', JSON.stringify([...queue, serverPhotoId]), localId)
+        return
+      }
       const photos = (s.photos || []).map(p => (p.id === photoId ? { ...p, pending: 0, serverId: serverPhotoId, error: null } : p))
       await db.runAsync('update survey_drafts set photos = ? where localId = ?', JSON.stringify(photos), localId)
     })

@@ -21,6 +21,7 @@ import { api, errorMessage } from '../../lib/api'
 import { fmtDateTime, saveBlob } from '../../lib/format'
 import { surveyPdfFileName } from '../../lib/pdfFileName'
 import { fmt, legacyFillers, type MathData } from '../../lib/surveyMath'
+import { STATUS_LABELS, statusChoices } from './statusFlow'
 import { invalidateSurveyData } from '../../lib/invalidate'
 import type { SurveyCalculations, SurveyStatus, SurveyVerdict } from '../../lib/types'
 import { Badge, Button, Card, ErrorState, Input, Modal, Notice, Select, Skeleton } from '../../components/ui'
@@ -845,13 +846,9 @@ export default function SurveyDetailPage() {
             <div>
               <label className="block text-sm font-semibold text-slate-700 mb-1">Status</label>
               <Select value={newStatus} onChange={e => setNewStatus(e.target.value as SurveyStatus)}>
-                <option value="draft">Draft</option>
-                <option value="submitted">Submitted</option>
-                <option value="reviewed">Reviewed (Approved for Proposal)</option>
-                <option value="proposal_sent">Proposal Sent</option>
-                <option value="won">Won (Deal Closed)</option>
-                <option value="lost">Lost</option>
+                {statusChoices(s.status).map(st => <option key={st} value={st}>{STATUS_LABELS[st]}{st === s.status ? ' (current)' : ''}</option>)}
               </Select>
+              <p className="mt-1 text-xs text-slate-500">One step at a time: submitted → reviewed → proposal sent → won / lost (one step back to correct a mistake).</p>
             </div>
 
             <div>
