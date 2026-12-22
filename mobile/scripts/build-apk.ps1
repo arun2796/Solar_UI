@@ -116,8 +116,12 @@ if ($Keystore) {
   $sdk = if ($env:ANDROID_HOME) { $env:ANDROID_HOME } else { Join-Path $env:LOCALAPPDATA "Android\Sdk" }
   $bt = Get-ChildItem (Join-Path $sdk "build-tools") -Directory | Sort-Object { [version]($_.Name -replace "[^\d.]", "") } | Select-Object -Last 1
   $apksigner = Join-Path $bt.FullName "apksigner.bat"
-  $pw = Read-Host "Password for keystore $Keystore" -AsSecureString
-  $env:SOLAR_KS_PASS = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($pw))
+  # The password is asked for, unless SOLAR_KS_PASS is already set (e.g. from the DPAPI-encrypted copy:
+  #   $env:SOLAR_KS_PASS = (Import-Clixml "$env:APPDATA\SolarMaintenance\release-keystore-2026-12.xml").GetNetworkCredential().Password)
+  if (-not $env:SOLAR_KS_PASS) {
+    $pw = Read-Host "Password for keystore $Keystore" -AsSecureString
+    $env:SOLAR_KS_PASS = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($pw))
+  }
   try {
     & $apksigner sign --v4-signing-enabled false --ks $Keystore --ks-key-alias $KeyAlias --ks-pass env:SOLAR_KS_PASS --out $out $apk
     if ($LASTEXITCODE -ne 0) { throw "apksigner failed" }
