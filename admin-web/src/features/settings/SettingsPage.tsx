@@ -301,8 +301,9 @@ const SURVEY_CONSTANTS: { key: string; label: string; hint: string; legacy?: boo
   { key: 'days_in_24_months', label: 'Days in 24 months', hint: 'Default 730' },
   { key: 'days_in_month', label: 'Days per month', hint: 'Default 30' },
 ]
-const SURVEY_TARIFFS = [{ key: 'tariff_lt1', label: 'LT-1' }, { key: 'tariff_lt2', label: 'LT-2' }, { key: 'tariff_lt3', label: 'LT-3' }, { key: 'tariff_ht', label: 'HT' }]
-const SITE_TYPES = [['gated_community', 'Gated community'], ['commercial', 'Commercial'], ['industrial', 'Industrial'], ['maintenance', 'Maintenance']] as const
+// The keys keep their old names (LT-1, LT-2, LT-3, HT), so rates already saved and older app versions keep working.
+const SURVEY_TARIFFS = [{ key: 'tariff_lt1', label: 'LA1A – Domestic' }, { key: 'tariff_lt2', label: 'LA1D – Domestic common service' }, { key: 'tariff_lt3', label: 'LM51 – Commercial' }, { key: 'tariff_ht', label: 'HT1 – Industrial' }]
+const SITE_TYPES = [['independent_house', 'Independent house'], ['gated_community', 'Gated community'], ['commercial', 'Commercial'], ['industrial', 'Industrial'], ['maintenance', 'Maintenance']] as const
 const PHOTO_TAGS = [['eb_bill', 'EB bill'], ['roof', 'Roof'], ['shadow', 'Shadow areas'], ['panel_mdb', 'Main panel / MDB'], ['eb_meter', 'EB meter'], ['id_proof', 'ID proof']] as const
 
 /** Loads the survey settings and saves only this section's keys, so one section never overwrites another. */

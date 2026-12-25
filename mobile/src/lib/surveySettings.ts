@@ -28,7 +28,11 @@ export function currentMathSettings(): MathSettings {
 /** Admin tariff for a category (₹/unit), shown only as a hint next to the category; never used unless typed in. */
 export function categoryTariffHint(category: string | null | undefined): number | null {
   ensureLoaded()
-  const key = ({ 'LT-1': 'tariff_lt1', 'LT-2': 'tariff_lt2', 'LT-3': 'tariff_lt3', HT: 'tariff_ht' } as Record<string, string>)[category ?? '']
+  // The setting keys keep their old names, so rates already saved and older app versions keep working.
+  const key = ({
+    LA1A: 'tariff_lt1', LA1D: 'tariff_lt2', LM51: 'tariff_lt3', HT1: 'tariff_ht',
+    'LT-1': 'tariff_lt1', 'LT-2': 'tariff_lt2', 'LT-3': 'tariff_lt3', HT: 'tariff_ht',
+  } as Record<string, string>)[category ?? '']
   const v = key ? Number(raw[key]) : NaN
   return Number.isFinite(v) && v > 0 ? v : null
 }
@@ -38,6 +42,7 @@ export const PHOTO_LABELS: Record<string, string> = {
   eb_bill: 'EB bill', roof: 'Roof', shadow: 'Shadow areas', panel_mdb: 'Main panel / MDB', eb_meter: 'EB meter', id_proof: 'ID proof',
 }
 const DEFAULT_SUGGESTED: Record<string, string[]> = {
+  independent_house: ['eb_bill', 'roof', 'panel_mdb', 'eb_meter'],
   gated_community: ['eb_bill', 'roof', 'panel_mdb', 'eb_meter'],
   commercial: ['eb_bill', 'roof', 'panel_mdb', 'eb_meter'],
   industrial: ['eb_bill', 'roof', 'panel_mdb', 'eb_meter'],

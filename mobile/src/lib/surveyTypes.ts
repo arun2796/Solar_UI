@@ -1,12 +1,18 @@
 import type { SurveyMath } from './surveyMath'
 
-export type SiteType = 'gated_community' | 'commercial' | 'industrial' | 'maintenance'
+export const SITE_TYPES = ['commercial', 'independent_house', 'gated_community', 'industrial', 'maintenance'] as const
+export type SiteType = (typeof SITE_TYPES)[number]
 export type CustomerType = 'Residential' | 'Commercial' | 'Industrial'
 export type PhaseType = '1-phase' | '3-phase'
-export type TariffCategory = 'LT-1' | 'LT-2' | 'LT-3' | 'HT'
+/** TNEB tariff codes: LA1A domestic, LA1D domestic common service, LM51 commercial, HT1 industrial. */
+export const TARIFF_CATEGORIES = ['LA1A', 'LA1D', 'LM51', 'HT1'] as const
+/** Offered up to app 1.2.1. No longer offered, but surveys that already have one keep it. */
+export const OLD_TARIFF_CATEGORIES = ['LT-1', 'LT-2', 'LT-3', 'HT'] as const
+export type TariffCategory = (typeof TARIFF_CATEGORIES)[number] | (typeof OLD_TARIFF_CATEGORIES)[number]
 export type InstallationType = 'RCC' | 'Sheet' | 'Ground' | 'Car Park'
 export type RoofCondition = 'Good' | 'Moderate' | 'Needs Repair'
-export type RoofOrientation = 'South' | 'North' | 'East' | 'West' | 'South-East' | 'South-West'
+export const ROOF_ORIENTATIONS = ['South', 'North', 'East', 'West', 'South-East', 'South-West', 'South-North'] as const
+export type RoofOrientation = (typeof ROOF_ORIENTATIONS)[number]
 export type TiltType = 'Flat' | 'Sloped'
 export type MaterialAccess = 'Lift' | 'Stairs' | 'Crane'
 export type SurveyVerdict = 'FEASIBLE' | 'CONDITIONAL' | 'NOT_FEASIBLE'

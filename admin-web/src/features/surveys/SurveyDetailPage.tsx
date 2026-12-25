@@ -492,7 +492,7 @@ export default function SurveyDetailPage() {
             </div>
             <div>
               <dt className="text-xs text-slate-500">Site Type</dt>
-              <dd className="font-medium text-slate-900 capitalize">{s.siteType || '—'}</dd>
+              <dd className="font-medium text-slate-900 capitalize">{s.siteType?.replace('_', ' ') || '—'}</dd>
             </div>
             <div>
               <dt className="text-xs text-slate-500">City / Area</dt>

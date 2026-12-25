@@ -276,6 +276,7 @@ export function NewAssignedSurveyModal({ open, onClose, onCreated }: NewAssigned
           <Field label="Site Type *" error={errors.siteType}>
             <Select value={siteType} onChange={e => setSiteType(e.target.value as SiteType)}>
               <option value="commercial">Commercial</option>
+              <option value="independent_house">Independent House</option>
               <option value="gated_community">Gated Community / Residential</option>
               <option value="industrial">Industrial</option>
               <option value="maintenance">Maintenance</option>

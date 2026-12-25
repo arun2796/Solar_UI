@@ -7,7 +7,7 @@ export type Me = { userId: string; role: Role; engineerId?: string | null; engin
 
 export type SurveyStatus = 'assigned' | 'draft' | 'submitted' | 'reviewed' | 'proposal_sent' | 'won' | 'lost'
 export type SurveyVerdict = 'FEASIBLE' | 'CONDITIONAL' | 'NOT_FEASIBLE'
-export type SiteType = 'gated_community' | 'commercial' | 'industrial' | 'maintenance'
+export type SiteType = 'independent_house' | 'gated_community' | 'commercial' | 'industrial' | 'maintenance'
 
 export type SurveyListItem = {
   id: string
