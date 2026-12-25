@@ -142,3 +142,17 @@ test('an older survey shows its stored recommendation in the one field', () => {
   const legacy: ServerSurvey = { id: 'x', data: { section2: { units24Months: 73000 } }, overrides: null, calculations: { recommendedSystemSizeKw: 25 } }
   assert.equal(backendToSections(legacy, 'A').overrides.capacityKw, 25)
 })
+
+test('the client\'s options survive a reload from the server; an old tariff category is kept', () => {
+  const s = blank()
+  s.section0.siteType = 'independent_house'
+  s.section3.orientation = 'South-North'
+  for (const c of ['LA1A', 'LA1D', 'LM51', 'HT1', 'LT-1', 'HT'] as const) {
+    s.section2.tariffCategory = c
+    const data = sectionsToBackendData(s, null)
+    const back = backendToSections({ siteType: 'independent_house', data } as unknown as ServerSurvey).sections
+    assert.equal(back.section0.siteType, 'independent_house')
+    assert.equal(back.section3.orientation, 'South-North')
+    assert.equal(back.section2.tariffCategory, c)
+  }
+})

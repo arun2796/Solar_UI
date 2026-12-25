@@ -253,8 +253,8 @@ export default function NewSurveyScreen({ onCreated }: { onCreated?: (localId: s
 
       {/* GPS Coordinates */}
       <Card>
-        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-          <View>
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: space.sm }}>
+          <View style={{ flex: 1 }}>
             <Text style={{ fontSize: font.base, fontWeight: '700' }}>GPS Coordinates</Text>
             {gps ? (
               <Text style={{ color: colors.good, fontWeight: '700', marginTop: 2 }}>
@@ -280,6 +280,7 @@ export default function NewSurveyScreen({ onCreated }: { onCreated?: (localId: s
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
           {[
             ['commercial', 'Commercial'],
+            ['independent_house', 'Independent House'],
             ['gated_community', 'Gated Community'],
             ['industrial', 'Industrial'],
             ['maintenance', 'Maintenance'],

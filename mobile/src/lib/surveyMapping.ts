@@ -6,9 +6,10 @@
 //  - obstruction rows count only when "Obstructions on roof" is Yes;
 //  - the one Recommended capacity, panel count and monthly savings live in the overrides (form version 2).
 import { FORM_VERSION, initialRecommendedKw, resolveSurvey, withoutLegacyFillers, round2, type MathSettings, type SurveyMath } from './surveyMath.ts'
+import { OLD_TARIFF_CATEGORIES, ROOF_ORIENTATIONS, SITE_TYPES, TARIFF_CATEGORIES } from './surveyTypes.ts'
 import type {
-  CustomerType, InstallationType, MaterialAccess, PhaseType, RoofCondition, RoofOrientation, SiteType, SurveyOverrides,
-  SurveySections, SurveyVerdict, TariffCategory, TiltType,
+  CustomerType, InstallationType, MaterialAccess, PhaseType, RoofCondition, SurveyOverrides,
+  SurveySections, SurveyVerdict, TiltType,
 } from './surveyTypes.ts'
 
 const text = (v: string | null | undefined): string | null => (v != null && v.trim() !== '' ? v.trim() : null)
@@ -223,7 +224,7 @@ export function backendToSections(s: ServerSurvey, engineerName: string, prev?: 
       gpsLat: num(d0.gpsLatitude) ?? num(s.gpsLatitude),
       gpsLng: num(d0.gpsLongitude) ?? num(s.gpsLongitude),
       gpsAccuracy: num(d0.gpsAccuracy),
-      siteType: (oneOf(d0.siteType ?? s.siteType, ['gated_community', 'commercial', 'industrial', 'maintenance'] as const) ?? 'commercial') as SiteType,
+      siteType: oneOf(d0.siteType ?? s.siteType, SITE_TYPES) ?? 'commercial',
       clientId: d0.clientId ?? null,
     },
     section1: {
@@ -241,7 +242,7 @@ export function backendToSections(s: ServerSurvey, engineerName: string, prev?: 
       contractDemandKva: num(d2.contractDemandKva),
       phaseType: (d2.phaseType === 'Single' ? '1-phase' : d2.phaseType === 'Three' ? '3-phase' : null) as PhaseType | null,
       monthlyBillRs: num(d2.monthlyBillRs),
-      tariffCategory: oneOf(d2.tariffCategory, ['LT-1', 'LT-2', 'LT-3', 'HT'] as const) as TariffCategory | null,
+      tariffCategory: oneOf(d2.tariffCategory, [...TARIFF_CATEGORIES, ...OLD_TARIFF_CATEGORIES]),
       netMetering: fromYesNo(d2.netMeteringAvailable),
       history24MonthsUnits: num(d2.units24Months),
       history24MonthsAmount: num(d2.amountPaid24Months),
@@ -251,7 +252,7 @@ export function backendToSections(s: ServerSurvey, engineerName: string, prev?: 
       installationType: oneOf(d3.installationType, ['RCC', 'Sheet', 'Ground', 'Car Park'] as const) as InstallationType | null,
       availableAreaSqft: num(d3.availableAreaSqft),
       roofCondition: oneOf(d3.roofCondition, ['Good', 'Moderate', 'Needs Repair'] as const) as RoofCondition | null,
-      orientation: oneOf(d3.orientation, ['South', 'North', 'East', 'West', 'South-East', 'South-West'] as const) as RoofOrientation | null,
+      orientation: oneOf(d3.orientation, ROOF_ORIENTATIONS),
       tiltType: oneOf(d3.tilt, ['Flat', 'Sloped'] as const) as TiltType | null,
       tiltAngleDeg: num(d3.tiltAngleDeg),
       hasObstructions,

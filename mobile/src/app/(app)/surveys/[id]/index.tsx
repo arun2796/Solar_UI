@@ -12,6 +12,7 @@ import { captureOrPickPhoto, getCurrentGps } from '../../../../lib/photoService'
 import { calculateSections, recommendedKwOf } from '../../../../lib/surveyMapping'
 import { explainEstimate, fmt, PANEL_WP_OPTIONS, SUGGESTED_PANEL_WP } from '../../../../lib/surveyMath'
 import { categoryTariffHint, currentMathSettings, PHOTO_LABELS, suggestedPhotos } from '../../../../lib/surveySettings'
+import { ROOF_ORIENTATIONS, SITE_TYPES, TARIFF_CATEGORIES } from '../../../../lib/surveyTypes'
 import type {
   CableRouteItem, CustomerType, InstallationType, MaterialAccess, ObstructionAreaItem, PhaseType, RoofCondition, RoofOrientation,
   SiteType, SurveyPhotoLocal, SurveyVerdict, TariffCategory, TiltType,
@@ -83,6 +84,8 @@ export default function SurveyFormScreen() {
 
   const hasPhoto = (tag: string) => photos.some(p => p.section === tag)
   const suggested = suggestedPhotos(s0.siteType)
+  // a survey saved with an old category (LT-1, HT…) still shows it, next to the current ones
+  const tariffOptions = TARIFF_CATEGORIES.some(c => c === s2.tariffCategory) || !s2.tariffCategory ? TARIFF_CATEGORIES : [...TARIFF_CATEGORIES, s2.tariffCategory]
   const filled = (v: unknown) => v != null && v !== '' && !(Array.isArray(v) && v.every(x => !x))
   const groupHasDetails = [
     [s1.contactPerson, s1.contactPhone, s1.contactEmail, s1.customerType, s1.designation, s1.numberOfUnits, s1.numberOfTowers, s0.gpsLat].some(filled),
@@ -276,7 +279,7 @@ export default function SurveyFormScreen() {
           <View style={{ flex: 1 }}><Field label="Towers"><NumberInput value={s1.numberOfTowers} editable={!locked} integer onChange={v => set('section1', { numberOfTowers: v })} /></Field></View>
         </View>
         <Field label="Site type">
-          <ChipChoice value={s0.siteType} options={['commercial', 'gated_community', 'industrial', 'maintenance'] as SiteType[]} labels={{ commercial: 'Commercial', gated_community: 'Gated community', industrial: 'Industrial', maintenance: 'Maintenance' }}
+          <ChipChoice value={s0.siteType} options={SITE_TYPES} labels={{ commercial: 'Commercial', independent_house: 'Independent house', gated_community: 'Gated community', industrial: 'Industrial', maintenance: 'Maintenance' }}
             disabled={locked} allowClear={false} onChange={v => v && set('section0', { siteType: v as SiteType })} />
         </Field>
         <Field label="GPS">
@@ -310,7 +313,7 @@ export default function SurveyFormScreen() {
         <Field label="Phase type"><ChipChoice value={s2.phaseType} options={['1-phase', '3-phase'] as PhaseType[]} disabled={locked} onChange={v => set('section2', { phaseType: v as PhaseType | null })} /></Field>
         <Field label="Monthly bill (₹)"><NumberInput value={s2.monthlyBillRs} editable={!locked} onChange={v => set('section2', { monthlyBillRs: v })} /></Field>
         <Field label="Tariff category">
-          <ChipChoice value={s2.tariffCategory} options={['LT-1', 'LT-2', 'LT-3', 'HT'] as TariffCategory[]} disabled={locked} onChange={v => set('section2', { tariffCategory: v as TariffCategory | null })} />
+          <ChipChoice value={s2.tariffCategory} options={tariffOptions} disabled={locked} onChange={v => set('section2', { tariffCategory: v as TariffCategory | null })} />
         </Field>
         <Field label="Tariff rate on the bill (₹ per unit)" hint={s2.tariffCategory && categoryTariffHint(s2.tariffCategory) ? `Office rate for ${s2.tariffCategory}: ₹${categoryTariffHint(s2.tariffCategory)} (not used unless typed here)` : 'Used only for savings estimates.'}>
           <NumberInput value={s2.tariffRateRs ?? null} editable={!locked} onChange={v => set('section2', { tariffRateRs: v })} />
@@ -330,7 +333,7 @@ export default function SurveyFormScreen() {
           <View style={{ flex: 1 }}><Field label="Width (ft)"><NumberInput value={s3.roofWidthFt} editable={!locked} onChange={v => set('section3', { roofWidthFt: v })} /></Field></View>
         </View>
         <Field label="Roof condition"><ChipChoice value={s3.roofCondition} options={['Good', 'Moderate', 'Needs Repair'] as RoofCondition[]} disabled={locked} onChange={v => set('section3', { roofCondition: v as RoofCondition | null })} /></Field>
-        <Field label="Orientation"><ChipChoice value={s3.orientation} options={['South', 'North', 'East', 'West', 'South-East', 'South-West'] as RoofOrientation[]} disabled={locked} onChange={v => set('section3', { orientation: v as RoofOrientation | null })} /></Field>
+        <Field label="Orientation"><ChipChoice value={s3.orientation} options={ROOF_ORIENTATIONS} disabled={locked} onChange={v => set('section3', { orientation: v as RoofOrientation | null })} /></Field>
         <Field label="Tilt"><ChipChoice value={s3.tiltType} options={['Flat', 'Sloped'] as TiltType[]} disabled={locked} onChange={v => set('section3', { tiltType: v as TiltType | null })} /></Field>
         <Field label="Tilt angle (°)"><NumberInput value={s3.tiltAngleDeg} editable={!locked} max={90} onChange={v => set('section3', { tiltAngleDeg: v })} /></Field>
         <Field label="Obstructions on roof">{yesNo(s3.hasObstructions, v => set('section3', { hasObstructions: v }))}</Field>

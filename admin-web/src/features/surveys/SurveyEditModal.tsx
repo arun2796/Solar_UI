@@ -264,6 +264,7 @@ export function SurveyEditModal({ open, onClose, survey, onUpdated }: SurveyEdit
               </Field>
               <Field label="Site Type *">
                 <Select value={form['section0.siteType']} onChange={e => set('section0.siteType', e.target.value)}>
+                  <option value="independent_house">Independent House</option>
                   <option value="gated_community">Gated Community / Residential</option>
                   <option value="commercial">Commercial</option>
                   <option value="industrial">Industrial</option>
@@ -337,7 +338,7 @@ export function SurveyEditModal({ open, onClose, survey, onUpdated }: SurveyEdit
                 <Input type="number" step="0.01" min="0" {...bind('section2.tariffRateRsPerUnit')} placeholder="e.g. 9.50" />
               </Field>
               <Field label="Tariff Category">
-                <Input {...bind('section2.tariffCategory')} placeholder="e.g. Commercial HT / LT" />
+                {choice('section2.tariffCategory', [['LA1A', 'LA1A – Domestic'], ['LA1D', 'LA1D – Domestic common service'], ['LM51', 'LM51 – Commercial'], ['HT1', 'HT1 – Industrial']])}
               </Field>
             </div>
 
@@ -384,7 +385,7 @@ export function SurveyEditModal({ open, onClose, survey, onUpdated }: SurveyEdit
 
             <div className="grid gap-3 sm:grid-cols-3">
               <Field label="Roof Orientation">
-                {choice('section3.orientation', [['South', 'True South'], ['South-East', 'South-East'], ['South-West', 'South-West'], ['East', 'East'], ['West', 'West'], ['North', 'North']])}
+                {choice('section3.orientation', [['South', 'True South'], ['South-East', 'South-East'], ['South-West', 'South-West'], ['East', 'East'], ['West', 'West'], ['North', 'North'], ['South-North', 'South-North']])}
               </Field>
               <Field label="Roof Tilt Type">
                 {choice('section3.tilt', [['Flat', 'Flat Roof (0° - 5°)'], ['Sloped', 'Sloped Roof']])}

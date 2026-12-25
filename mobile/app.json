@@ -2,7 +2,7 @@
   "expo": {
     "name": "Shree Abhi Solar",
     "slug": "solar-maintenance",
-    "version": "1.2.1",
+    "version": "1.2.2",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "solarpmc",
@@ -21,7 +21,7 @@
       },
       "predictiveBackGestureEnabled": false,
       "package": "com.shreeabhi.solarmaintenance",
-      "versionCode": 4
+      "versionCode": 5
     },
     "web": {
       "output": "static",

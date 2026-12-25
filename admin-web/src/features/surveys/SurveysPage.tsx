@@ -141,6 +141,7 @@ export default function SurveysPage() {
         <Select aria-label="Site Type" value={g('siteType')} onChange={e => set('siteType', e.target.value)}>
           <option value="">All site types</option>
           <option value="commercial">Commercial</option>
+          <option value="independent_house">Independent House</option>
           <option value="gated_community">Gated Community</option>
           <option value="industrial">Industrial</option>
           <option value="maintenance">Maintenance</option>
